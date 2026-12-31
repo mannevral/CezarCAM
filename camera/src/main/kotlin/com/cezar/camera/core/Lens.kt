@@ -107,13 +107,9 @@ data class Lens(
         fun list(manager: CameraManager): List<Lens> =
             manager.cameraIdList.flatMap { id ->
                 val chars = manager.getCameraCharacteristics(id)
-                val main = make(id, null, chars)
-                val physical = chars.physicalCameraIds.sorted().mapNotNull { physicalId ->
-                    runCatching {
-                        make(id, physicalId, manager.getCameraCharacteristics(physicalId))
-                    }.getOrNull()
-                }
-                listOfNotNull(main) + physical
+                // Physical IDs belong to a logical multi-camera. Exposing them as
+                // independent choices creates duplicates and disables HAL lens switching.
+                listOfNotNull(make(id, null, chars))
             }
 
         private fun make(
