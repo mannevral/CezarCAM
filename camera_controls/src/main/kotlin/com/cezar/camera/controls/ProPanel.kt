@@ -1,6 +1,7 @@
 package com.cezar.camera.controls
 
 import android.hardware.camera2.CameraMetadata
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
