@@ -248,7 +248,9 @@ class CameraController(
         val activeSession = session ?: return@post
         val l = lens ?: return@post
         if (shot != null) return@post
-        val sign = if (l.isFront) -1 else 1
+        // Camera2 JPEG orientation is sensor orientation minus device rotation for back cameras.
+        // Front cameras use the opposite direction because their sensor is mirrored.
+        val sign = if (l.isFront) 1 else -1
         val orientation = (l.sensorOrientation + sign * deviceDegrees + 360) % 360
         val current = Shot(settings.saveRaw && rawReader != null, orientation)
         shot = current
