@@ -132,8 +132,7 @@ private fun CameraScreen(degrees: () -> Int) {
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // Экран портретный, а размеры сенсора альбомные, поэтому стороны меняются местами.
-            val ratio = lens.previewSize.height.toFloat() / lens.previewSize.width
-            Box(Modifier.aspectRatio(ratio)) {
+            Box(Modifier.fillMaxSize()) {
                 key(lens) { Viewfinder(lens, controller) }
                 if (grid) Canvas(Modifier.fillMaxSize()) {
                     for (i in 1..2) {
@@ -150,13 +149,24 @@ private fun CameraScreen(degrees: () -> Int) {
 
         val zoomRange = lens.zoomRange
         if (zoomRange.upper > zoomRange.lower) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("%.1f×".format(settings.zoom), Modifier.width(48.dp))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Приближение", color = Color.White, modifier = Modifier.weight(1f))
+                    Text("%.1f×".format(settings.zoom), color = Lavender, style = MaterialTheme.typography.titleLarge)
+                }
                 Slider(
                     value = settings.zoom.coerceIn(zoomRange.lower, zoomRange.upper),
                     onValueChange = { change(settings.copy(zoom = it)) },
                     valueRange = zoomRange.lower..zoomRange.upper,
                 )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf(1f, 2f, 3f, 5f, 10f).filter { it >= zoomRange.lower && it <= zoomRange.upper }
+                        .forEach { step ->
+                            TextButton(onClick = { change(settings.copy(zoom = step)) }) {
+                                Text("${step.toInt()}×", color = if (kotlin.math.abs(settings.zoom-step)<0.05f) Lavender else Color.White)
+                            }
+                        }
+                }
             }
         }
         if (pro) ProPanel(lens, settings, ::change)
