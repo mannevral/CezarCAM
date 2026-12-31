@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import com.cezar.camera.core.Lens
 import com.cezar.camera.core.ShotSettings
 import com.cezar.camera.core.formatExposure
@@ -21,13 +22,15 @@ import kotlin.math.roundToInt
 @Composable
 fun ProPanel(lens: Lens, settings: ShotSettings, onChange: (ShotSettings) -> Unit) {
     Column(
-        Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+        Modifier.fillMaxWidth().heightIn(max = 260.dp)
+            .background(Color(0xFF17151D), MaterialTheme.shapes.large)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         val iso = lens.isoRange
         val exposure = lens.exposureRange
         if (iso != null && exposure != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Ручная экспозиция", Modifier.weight(1f))
+                Text("Ручная экспозиция", Modifier.weight(1f), color = Color.White)
                 Switch(settings.manualExposure, onCheckedChange = { on ->
                     onChange(
                         settings.copy(
@@ -51,7 +54,7 @@ fun ProPanel(lens: Lens, settings: ShotSettings, onChange: (ShotSettings) -> Uni
         }
         val ev = lens.evRange
         if (ev != null && !settings.manualExposure) {
-            Text("EV %+.1f".format(settings.ev * lens.evStep))
+            Text("Экспокоррекция  %+.1f EV".format(settings.ev * lens.evStep), color = Color.White)
             Slider(
                 value = settings.ev.toFloat(),
                 onValueChange = { onChange(settings.copy(ev = it.roundToInt())) },
@@ -66,7 +69,7 @@ fun ProPanel(lens: Lens, settings: ShotSettings, onChange: (ShotSettings) -> Uni
                 })
             }
             settings.focusDiopters?.let { d ->
-                Text(if (d == 0f) "∞" else "≈ %.2f м".format(1f / d))
+                Text(if (d == 0f) "Фокус: ∞" else "Фокус: ≈ %.2f м".format(1f / d), color = Color.White)
                 Slider(
                     value = d,
                     onValueChange = { onChange(settings.copy(focusDiopters = it)) },
@@ -74,7 +77,7 @@ fun ProPanel(lens: Lens, settings: ShotSettings, onChange: (ShotSettings) -> Uni
                 )
             }
         }
-        Text("Баланс белого")
+        Text("Баланс белого", color = Color.White)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             lens.awbModes.forEach { mode ->
                 val name = awbName(mode) ?: return@forEach
@@ -88,7 +91,7 @@ fun ProPanel(lens: Lens, settings: ShotSettings, onChange: (ShotSettings) -> Uni
         }
         if (lens.rawSize != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("RAW (DNG) вместе с JPEG", Modifier.weight(1f))
+                Text("RAW (DNG) вместе с JPEG", Modifier.weight(1f), color = Color.White)
                 Switch(settings.saveRaw, onCheckedChange = { onChange(settings.copy(saveRaw = it)) })
             }
         }
@@ -98,7 +101,7 @@ fun ProPanel(lens: Lens, settings: ShotSettings, onChange: (ShotSettings) -> Uni
 @Composable
 private fun LogSlider(title: String, value: Double, min: Double, max: Double, set: (Double) -> Unit) {
     val span = ln(max / min)
-    Text(title)
+    Text(title, color = Color.White)
     Slider(
         value = (ln(value / min) / span).toFloat().coerceIn(0f, 1f),
         onValueChange = { set(min * exp(it * span)) },
