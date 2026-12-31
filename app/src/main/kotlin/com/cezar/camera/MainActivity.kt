@@ -167,7 +167,7 @@ private fun CameraScreen(degrees: () -> Int) {
                     zoomPresets.sorted().filter { it >= zoomRange.lower && it <= zoomRange.upper }
                         .forEach { step ->
                             TextButton(onClick = { change(settings.copy(zoom = step)) }) {
-                                Text("${step.toInt()}×", color = if (kotlin.math.abs(settings.zoom-step)<0.05f) Lavender else Color.White)
+                                Text((if (step % 1f == 0f) step.toInt().toString() else "%.1f".format(step)) + "×", color = if (kotlin.math.abs(settings.zoom-step)<0.05f) Lavender else Color.White)
                             }
                         }
                 }
