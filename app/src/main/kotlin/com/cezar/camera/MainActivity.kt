@@ -261,18 +261,19 @@ private fun configurePreviewTransform(view: TextureView, lens: Lens) {
     val centerX = width / 2f
     val centerY = height / 2f
     val viewRect = RectF(0f, 0f, width.toFloat(), height.toFloat())
-    // Camera buffers are normally landscape; rotate their coordinate rectangle for portrait display.
-    val bufferRect = if (rotation % 180 == 0) {
-        RectF(0f, 0f, lens.previewSize.width.toFloat(), lens.previewSize.height.toFloat())
-    } else {
-        RectF(0f, 0f, lens.previewSize.height.toFloat(), lens.previewSize.width.toFloat())
-    }
+    // Keep the camera buffer in its native coordinate space. TextureView applies
+    // the sensor-to-display rotation around the view center, then center-crops.
+    val bufferRect = RectF(
+        0f, 0f,
+        lens.previewSize.width.toFloat(),
+        lens.previewSize.height.toFloat(),
+    )
     bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
     val matrix = Matrix().apply {
         setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-        val bufferWidth = bufferRect.width()
-        val bufferHeight = bufferRect.height()
-        val scale = maxOf(width / bufferWidth, height / bufferHeight)
+        val rotatedWidth = if (rotation % 180 == 0) bufferRect.width() else bufferRect.height()
+        val rotatedHeight = if (rotation % 180 == 0) bufferRect.height() else bufferRect.width()
+        val scale = maxOf(width / rotatedWidth, height / rotatedHeight)
         postScale(scale, scale, centerX, centerY)
         postRotate(rotation.toFloat(), centerX, centerY)
     }
