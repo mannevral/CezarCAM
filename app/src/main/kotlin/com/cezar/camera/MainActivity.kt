@@ -110,10 +110,6 @@ private fun CameraScreen(degrees: () -> Int) {
     var lens by remember { mutableStateOf(lenses.firstOrNull { !it.isFront } ?: lenses.first()) }
     var settings by remember { mutableStateOf(ShotSettings()) }
     var pro by remember { mutableStateOf(false) }
-    val zoomOptions = listOf(1f, 1.5f, 2f, 2.5f, 3f, 4f, 5f, 7f, 10f, 15f, 20f, 30f, 50f, 100f)
-    val preferences = remember { context.getSharedPreferences("camera_settings", android.content.Context.MODE_PRIVATE) }
-    var zoomPresets by remember { mutableStateOf(preferences.getStringSet("zoom_presets", setOf("1.0", "2.0", "3.0", "5.0", "10.0"))?.mapNotNull { it.toFloatOrNull() }?.filter { it in zoomOptions }?.toSet()?.plus(1f) ?: setOf(1f, 2f, 3f, 5f, 10f)) }
-    var showSettings by remember { mutableStateOf(false) }
     var grid by remember { mutableStateOf(false) }
     var timer by remember { mutableIntStateOf(0) }
     var countdown by remember { mutableIntStateOf(0) }
@@ -164,10 +160,10 @@ private fun CameraScreen(degrees: () -> Int) {
                     valueRange = zoomRange.lower..zoomRange.upper,
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    zoomPresets.sorted().filter { it >= zoomRange.lower && it <= zoomRange.upper }
+                    listOf(1f, 2f, 3f, 5f, 10f).filter { it >= zoomRange.lower && it <= zoomRange.upper }
                         .forEach { step ->
                             TextButton(onClick = { change(settings.copy(zoom = step)) }) {
-                                Text((if (step % 1f == 0f) step.toInt().toString() else "%.1f".format(step)) + "×", color = if (kotlin.math.abs(settings.zoom-step)<0.05f) Lavender else Color.White)
+                                Text("${step.toInt()}×", color = if (kotlin.math.abs(settings.zoom-step)<0.05f) Lavender else Color.White)
                             }
                         }
                 }
@@ -184,7 +180,6 @@ private fun CameraScreen(degrees: () -> Int) {
             if (lens.hasFlash) TextButton(onClick = { change(settings.copy(torch = !settings.torch)) }) {
                 Text(if (settings.torch) "Свет ✓" else "Свет")
             }
-            TextButton(onClick = { showSettings = true }) { Text("Настройки") }
         }
         Box(Modifier.fillMaxWidth().padding(12.dp)) {
             TextButton(
@@ -212,35 +207,6 @@ private fun CameraScreen(degrees: () -> Int) {
                 },
             ) {}
         }
-    }
-
-    if (showSettings) {
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            title = { Text("Настройки камеры") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Кнопки быстрого зума", style = MaterialTheme.typography.titleSmall)
-                    Text("Выбери значения, которые будут отображаться под ползунком. Доступность зависит от выбранной камеры.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                    zoomOptions.forEach { value ->
-                        val available = value >= lens.zoomRange.lower && value <= lens.zoomRange.upper
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = value in zoomPresets,
-                                enabled = available || value == 1f,
-                                onCheckedChange = { checked ->
-                                    val next = if (checked) zoomPresets + value else zoomPresets - value
-                                    zoomPresets = next + 1f
-                                    preferences.edit().putStringSet("zoom_presets", zoomPresets.map { it.toString() }.toSet()).apply()
-                                }
-                            )
-                            Text(value.toString() + "×" + if (!available) " · недоступно на этой камере" else "", color = if (available) Color.White else Color.Gray)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Готово") } },
-        )
     }
 }
 
