@@ -26,6 +26,9 @@ FILES = {
         "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"),
     "realesr-general-wdn-x4v3.pth": (ESRGAN + "realesr-general-wdn-x4v3.pth",
         "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca"),
+    "RealESRGAN_x2plus.pth": (
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
+        "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb"),
     "scunet_color_real_psnr.pth": (
         "https://github.com/cszn/KAIR/releases/download/v1.0/scunet_color_real_psnr.pth",
         "fa78899ba2caec9d235a900e91d96c689da71c42029230c2028b00f09f809c2e"),
@@ -78,6 +81,49 @@ class Compact(nn.Module):
         return self.upsampler(out) + F.interpolate(x, scale_factor=self.scale, mode="nearest")
 
 
+class Dense(nn.Module):
+    def __init__(self):
+        super().__init__()
+        for i in range(5):
+            setattr(self, f"conv{i + 1}", nn.Conv2d(64 + 32 * i, 32 if i < 4 else 64, 3, 1, 1))
+
+    def forward(self, x):
+        parts = [x]
+        for i in range(1, 5):
+            parts.append(F.leaky_relu(getattr(self, f"conv{i}")(torch.cat(parts, 1)), 0.2))
+        return self.conv5(torch.cat(parts, 1)) * 0.2 + x
+
+
+class Block(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.rdb1, self.rdb2, self.rdb3 = Dense(), Dense(), Dense()
+
+    def forward(self, x):
+        return self.rdb3(self.rdb2(self.rdb1(x))) * 0.2 + x
+
+
+class RRDB(nn.Module):
+    """RRDBNet x2plus из Real-ESRGAN (BSD-3-Clause, (c) 2021 Xintao Wang)."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv_first = nn.Conv2d(12, 64, 3, 1, 1)
+        self.body = nn.Sequential(*[Block() for _ in range(23)])
+        self.conv_body = nn.Conv2d(64, 64, 3, 1, 1)
+        self.conv_up1 = nn.Conv2d(64, 64, 3, 1, 1)
+        self.conv_up2 = nn.Conv2d(64, 64, 3, 1, 1)
+        self.conv_hr = nn.Conv2d(64, 64, 3, 1, 1)
+        self.conv_last = nn.Conv2d(64, 3, 3, 1, 1)
+
+    def forward(self, x):
+        feat = self.conv_first(F.pixel_unshuffle(x, 2))
+        feat = feat + self.conv_body(self.body(feat))
+        for up in (self.conv_up1, self.conv_up2):
+            feat = F.leaky_relu(up(F.interpolate(feat, scale_factor=2, mode="nearest")), 0.2)
+        return self.conv_last(F.leaky_relu(self.conv_hr(feat), 0.2))
+
+
 def export(model, size, out, dynamic):
     model.eval()
     x = torch.rand(1, 3, size, size)
@@ -101,6 +147,11 @@ def main():
         model = Compact()
         model.load_state_dict(state["params"], strict=True)
         export(model, 64, ASSETS / f"realesr-{name}-x4v3.onnx", dynamic=True)
+
+    rrdb = RRDB()
+    rrdb.load_state_dict(torch.load(fetch("RealESRGAN_x2plus.pth"), map_location="cpu",
+                                    weights_only=True)["params_ema"], strict=True)
+    export(rrdb, 192, ASSETS / "realesrgan-x2plus.onnx", dynamic=False)
 
     for name in READY:
         (ASSETS / name).write_bytes(fetch(name).read_bytes())

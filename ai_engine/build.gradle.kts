@@ -20,6 +20,7 @@ dependencies {
 // Модели не хранятся в репозитории: сборка скачивает их сама, чтобы APK не получился без ИИ.
 val modelFiles = listOf(
     "realesr-general-x4v3.onnx", "realesr-general-wdn-x4v3.onnx", "scunet-real-psnr.onnx",
+    "realesrgan-x2plus.onnx",
     "pphumanseg.onnx", "yunet.onnx",
 ).map { file("src/main/assets/models/$it") }
 

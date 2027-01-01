@@ -10,7 +10,8 @@
     <application
         android:name=".CezarApp"
         android:largeHeap="true"
-        android:label="ČEZAR Camera"
+        android:label="čezarcam"
+        android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <!-- Библиотека DSP для NPU Snapdragon. -->

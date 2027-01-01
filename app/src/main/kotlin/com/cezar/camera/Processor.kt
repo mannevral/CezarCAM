@@ -45,7 +45,7 @@ class Processor(private val context: Context, private val settings: AppSettings)
     fun submit(shot: Captured) {
         val needed = settings.aiEnabled || shot.jpegs.size > 1 ||
             shot.mode == CaptureMode.PORTRAIT || settings.aspect != Aspect.FULL ||
-            shot.digital > 1.01f
+            shot.digital > 1.01f || settings.filter != Filter.NONE
         if (!needed) return
         if (queued >= 2) {
             status = "Очередь занята: сохранён только оригинал"
@@ -158,13 +158,20 @@ class Processor(private val context: Context, private val settings: AppSettings)
             notes += settings.style.title
         }
         regional(id, image, rotationOf(jpegs[0]), mode, notes)
+        if (settings.clarity > 0.01f) sharpen(id, image, settings.clarity)
+        val filter = settings.filter
+        if (filter != Filter.NONE) {
+            filtered(id, image, filter)
+            notes += filter.title
+        }
 
         report("Сохранение…")
         val output = image
         val uri = PhotoStore(context).save("${name}_AI_${System.currentTimeMillis() % 100000}.jpg", "image/jpeg") {
             check(output.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG не записан" }
         }
-        copyExif(jpegs[0], uri, notes)
+        val took = (System.currentTimeMillis() - started) / 1000
+        copyExif(jpegs[0], uri, notes, "${output.width}×${output.height} · $took с" + notes.joinToString("") { " · $it" })
         val size = "${output.width}×${output.height}"
         output.recycle()
         val seconds = (System.currentTimeMillis() - started) / 1000
@@ -288,19 +295,64 @@ class Processor(private val context: Context, private val settings: AppSettings)
                 override fun read(x: Int, y: Int, w: Int, h: Int, out: IntArray) =
                     source.getPixels(out, 0, w, x, y, w, h)
             }
+            var from = 0L
             Tiler.run(
                 input, width, height,
                 { x, y, w, h, px -> result.setPixels(px, 0, w, x, y, w, h) },
                 network, strength,
+                // Тяжёлую модель не тратим на ровные участки.
+                skipFlat = if (model == Model.DETAIL) 2.5f else 0f,
             ) { done, total ->
                 checkpoint(id)
-                report("${model.title}: ${done + 1}/$total")
+                if (done == 1) from = System.currentTimeMillis()
+                val left = if (done < 4) "" else
+                    " · ещё ~${((System.currentTimeMillis() - from) * (total - done) / (done - 1) / 1000)} с"
+                report("${model.title}: ${done + 1}/$total$left")
             }
             notes += "${model.title} (${network.backend})"
             result
         }
         source.recycle()
         return result
+    }
+
+    private fun sharpen(id: Int, image: Bitmap, amount: Float) {
+        val w = image.width
+        val h = image.height
+        var y = 0
+        // Верхние соседние строки берём из ещё не изменённой копии предыдущей полосы.
+        var above = IntArray(0)
+        while (y < h) {
+            checkpoint(id)
+            report("Чёткость: ${y * 100 / h}%")
+            val count = minOf(128, h - y)
+            val below = minOf(Sharpen.MARGIN, h - y - count)
+            val rows = above.size / w + count + below
+            val strip = IntArray(w * rows)
+            above.copyInto(strip)
+            image.getPixels(strip, above.size, w, 0, y, w, count + below)
+            val from = above.size / w
+            val keep = minOf(Sharpen.MARGIN, count)
+            above = strip.copyOfRange((from + count - keep) * w, (from + count) * w)
+            image.setPixels(Sharpen.apply(strip, w, rows, from, count, amount), 0, w, 0, y, w, count)
+            y += count
+        }
+    }
+
+    private fun filtered(id: Int, image: Bitmap, filter: Filter) {
+        val w = image.width
+        val h = image.height
+        var y = 0
+        while (y < h) {
+            checkpoint(id)
+            report("${filter.title}: ${y * 100 / h}%")
+            val rows = minOf(128, h - y)
+            val strip = IntArray(w * rows)
+            image.getPixels(strip, 0, w, 0, y, w, rows)
+            filter.apply(strip, w, y, h)
+            image.setPixels(strip, 0, w, 0, y, w, rows)
+            y += rows
+        }
     }
 
     private fun tone(id: Int, image: Bitmap, look: Look) {
@@ -432,13 +484,15 @@ class Processor(private val context: Context, private val settings: AppSettings)
         }
     }
 
-    private fun copyExif(source: ByteArray, target: Uri, notes: MutableList<String>) {
+    private fun copyExif(source: ByteArray, target: Uri, notes: MutableList<String>, summary: String) {
         try {
             val from = ExifInterface(ByteArrayInputStream(source))
             context.contentResolver.openFileDescriptor(target, "rw")!!.use { fd ->
                 val to = ExifInterface(fd.fileDescriptor)
                 EXIF_TAGS.forEach { tag -> from.getAttribute(tag)?.let { to.setAttribute(tag, it) } }
-                to.setAttribute(ExifInterface.TAG_SOFTWARE, "CEZAR Camera")
+                to.setAttribute(ExifInterface.TAG_SOFTWARE, "cezarcam")
+                // Что именно сделано со снимком; галерея показывает это в сведениях.
+                to.setAttribute(ExifInterface.TAG_USER_COMMENT, summary)
                 to.saveAttributes()
             }
         } catch (e: Exception) {

@@ -65,7 +65,7 @@ fun Pill(text: String, selected: Boolean, modifier: Modifier = Modifier, enabled
 fun Shutter(video: Boolean, recording: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val phase = rememberWavePhase(2600)
     val color = if (video) Color(0xFFE5484D) else MaterialTheme.colorScheme.primary
-    Canvas(modifier.size(84.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick)) {
+    Canvas(modifier.size(76.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick)) {
         fun blob(radius: Float, wobble: Float, waves: Int, shift: Float) = Path().apply {
             for (i in 0..90) {
                 val a = i * TwoPi / 90
@@ -76,7 +76,7 @@ fun Shutter(video: Boolean, recording: Boolean, enabled: Boolean, modifier: Modi
             }
             close()
         }
-        drawPath(blob(38.dp.toPx(), 2.dp.toPx(), 5, 0f), color, style = Stroke(3.dp.toPx()))
+        drawPath(blob(34.dp.toPx(), 2.dp.toPx(), 5, 0f), color, style = Stroke(3.dp.toPx()))
         if (recording) {
             val half = 14.dp.toPx()
             drawRoundRect(
@@ -86,7 +86,7 @@ fun Shutter(video: Boolean, recording: Boolean, enabled: Boolean, modifier: Modi
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
             )
         } else {
-            drawPath(blob(29.dp.toPx(), 1.5.dp.toPx(), 3, 2f), color)
+            drawPath(blob(26.dp.toPx(), 1.5.dp.toPx(), 3, 2f), color)
         }
     }
 }

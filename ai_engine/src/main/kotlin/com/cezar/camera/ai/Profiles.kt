@@ -34,9 +34,9 @@ enum class Style(val title: String, val look: Look) {
 
 fun recipeFor(profile: Profile, custom: Recipe): Recipe = when (profile) {
     Profile.LITE -> Recipe(false, 0f, Model.GENERAL_WDN, 0.5f, 1, 4)
-    Profile.BALANCED -> Recipe(false, 0f, Model.GENERAL, 0.7f, 1, 6)
-    Profile.ADVANCED -> Recipe(false, 0f, Model.GENERAL, 0.8f, 2, 6)
-    Profile.ULTRA -> Recipe(true, 0.85f, Model.GENERAL, 0.7f, 2, 8)
+    Profile.BALANCED -> Recipe(false, 0f, Model.GENERAL, 0.9f, 1, 6)
+    Profile.ADVANCED -> Recipe(false, 0f, Model.DETAIL, 1f, 1, 6)
+    Profile.ULTRA -> Recipe(false, 0f, Model.DETAIL, 1f, 2, 8)
     Profile.CUSTOM -> custom
 }
 

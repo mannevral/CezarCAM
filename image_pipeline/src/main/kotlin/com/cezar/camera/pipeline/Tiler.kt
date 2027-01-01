@@ -33,6 +33,8 @@ object Tiler {
         sink: PixelSink,
         model: TileModel,
         strength: Float,
+        /** Тайлы со стандартным отклонением яркости ниже порога (небо, ровная стена) в сеть не идут. */
+        skipFlat: Float = 0f,
         beforeTile: (done: Int, total: Int) -> Unit,
     ) {
         val core = model.tile - 2 * model.pad
@@ -51,13 +53,14 @@ object Tiler {
             val ox = x0 - model.pad
             val oy = y0 - model.pad
             readClamped(src, ox, oy, t, pixels)
-            for (i in 0 until t * t) {
+            val flat = skipFlat > 0f && deviation(pixels) < skipFlat
+            if (!flat) for (i in 0 until t * t) {
                 val c = pixels[i]
                 input[i] = ((c shr 16) and 255) / 255f
                 input[t * t + i] = ((c shr 8) and 255) / 255f
                 input[2 * t * t + i] = (c and 255) / 255f
             }
-            val output = model.run(input)
+            val output = if (flat) null else model.run(input)
             val dx0 = (x0 * sx).roundToInt()
             val dy0 = (y0 * sy).roundToInt()
             val dx1 = (minOf(src.width, x0 + core) * sx).roundToInt()
@@ -69,12 +72,19 @@ object Tiler {
             val side = t * model.scale
             val color = FloatArray(3)
             for (y in 0 until h) for (x in 0 until w) {
+                if (output == null) {
+                    bilinear(pixels, t, (dx0 + x + 0.5f) / sx - ox - 0.5f, (dy0 + y + 0.5f) / sy - oy - 0.5f, color)
+                    out[y * w + x] = rgb(color[0] * 255f, color[1] * 255f, color[2] * 255f)
+                    continue
+                }
                 // Площадь выходного пикселя в координатах результата модели.
                 val left = ((dx0 + x) / sx - ox) * model.scale
                 val right = ((dx0 + x + 1) / sx - ox) * model.scale
                 val top = ((dy0 + y) / sy - oy) * model.scale
                 val bottom = ((dy0 + y + 1) / sy - oy) * model.scale
-                area(output, side, left, right, top, bottom, color)
+                // Крупнее, чем умеет модель: интерполяция, иначе появятся квадратики.
+                if (sx > model.scale * 1.01f) sample(output, side, (left + right) / 2 - 0.5f, (top + bottom) / 2 - 0.5f, color)
+                else area(output, side, left, right, top, bottom, color)
                 var r = color[0]
                 var g = color[1]
                 var b = color[2]
@@ -100,6 +110,33 @@ object Tiler {
         for (j in 0 until size) {
             val sy = (y + j - top).coerceIn(0, h - 1)
             for (i in 0 until size) out[j * size + i] = part[sy * w + (x + i - left).coerceIn(0, w - 1)]
+        }
+    }
+
+    private fun deviation(pixels: IntArray): Float {
+        var sum = 0.0
+        var squares = 0.0
+        var n = 0
+        for (i in pixels.indices step 3) {
+            val y = luma(pixels[i]).toDouble()
+            sum += y
+            squares += y * y
+            n++
+        }
+        val mean = sum / n
+        return kotlin.math.sqrt(maxOf(0.0, squares / n - mean * mean)).toFloat()
+    }
+
+    private fun sample(data: FloatArray, side: Int, x: Float, y: Float, out: FloatArray) {
+        val x0 = floor(x).toInt()
+        val y0 = floor(y).toInt()
+        val fx = x - x0
+        val fy = y - y0
+        out.fill(0f)
+        for (j in 0..1) for (i in 0..1) {
+            val w = (if (i == 0) 1 - fx else fx) * (if (j == 0) 1 - fy else fy)
+            val k = (y0 + j).coerceIn(0, side - 1) * side + (x0 + i).coerceIn(0, side - 1)
+            for (c in 0..2) out[c] += w * data[c * side * side + k].coerceIn(0f, 1f)
         }
     }
 

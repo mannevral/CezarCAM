@@ -9,6 +9,7 @@ import com.cezar.camera.ai.Model
 import com.cezar.camera.ai.Profile
 import com.cezar.camera.ai.Recipe
 import com.cezar.camera.ai.Style
+import com.cezar.camera.pipeline.Filter
 import com.cezar.camera.pipeline.Look
 
 enum class Aspect(val title: String, val ratio: Float?) {
@@ -43,7 +44,7 @@ class AppSettings(context: Context) {
         get() = flag("ai", true)
         set(v) = write { putBoolean("ai", v) }
     var profile: Profile
-        get() = read { enumOf("profile", Profile.BALANCED) }
+        get() = read { enumOf("profile", Profile.ADVANCED) }
         set(v) = write { putString("profile", v.name) }
     var style: Style
         get() = read { enumOf("style", Style.NATURAL) }
@@ -63,6 +64,24 @@ class AppSettings(context: Context) {
     var zoomSteps: String
         get() = read { prefs.getString("zoomSteps", "0.6 1 2 3 6 10 20 30")!! }
         set(v) = write { putString("zoomSteps", v) }
+
+    /** С какого зума включать телевик; 0 — не переключать. */
+    var teleFrom: Float
+        get() = number("teleFrom", 2f)
+        set(v) = write { putFloat("teleFrom", v) }
+    /** Подпись модуля, который считать телевиком; пусто — выбрать самому. */
+    var teleLens: String
+        get() = read { prefs.getString("teleLens", "")!! }
+        set(v) = write { putString("teleLens", v) }
+    var uiScale: Float
+        get() = number("uiScale", 0.85f)
+        set(v) = write { putFloat("uiScale", v) }
+    var filter: Filter
+        get() = read { enumOf("filter", Filter.NONE) }
+        set(v) = write { putString("filter", v.name) }
+    var clarity: Float
+        get() = number("clarity", 0.4f)
+        set(v) = write { putFloat("clarity", v) }
 
     var threads: Int
         get() = read { prefs.getInt("threads", 0) }

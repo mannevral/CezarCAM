@@ -11,7 +11,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import android.hardware.camera2.CameraManager
 import com.cezar.camera.ai.*
+import com.cezar.camera.core.Lens
+import com.cezar.camera.pipeline.Filter
 import com.cezar.camera.ink.InkTree
 import com.cezar.camera.ink.inkHeader
 import kotlin.concurrent.thread
@@ -61,7 +64,7 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                 node {
                     Column {
                         Text("Модель деталей и увеличения")
-                        Chips(listOf(null to "Выкл", Model.GENERAL_WDN to "WDN", Model.GENERAL to "General"), c.restorer) {
+                        Chips(listOf(null to "Выкл", Model.GENERAL_WDN to "WDN", Model.GENERAL to "General", Model.DETAIL to "Детали"), c.restorer) {
                             settings.custom = c.copy(restorer = it)
                         }
                     }
@@ -133,6 +136,13 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                 node { Level("Смягчение бликов", settings.glare) { settings.glare = it } }
                 node { Level("Размытие фона в портрете", settings.blur) { settings.blur = it } }
             }
+            InkTree("Фильтры и чёткость") {
+                Filter.entries.forEach { f ->
+                    node { Choice(f.title, f.note, settings.filter == f) { settings.filter = f } }
+                }
+                node { Level("Чёткость (резкость, не ИИ)", settings.clarity) { settings.clarity = it } }
+                node { Hint("Фильтры — цветокоррекция ČEZAR в духе этих камер, не официальные профили. К видео не применяются.") }
+            }
             InkTree("Свет и цвет") {
                 node { Chips(Style.entries.map { it to it.title }, settings.style) { settings.style = it } }
                 node { Level("Сила работы со светом", settings.lighting) { settings.lighting = it } }
@@ -164,9 +174,32 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                     OutlinedTextField(
                         steps,
                         onValueChange = { steps = it; settings.zoomSteps = it },
-                        label = { Text("Кнопки зума через пробел") },
+                        label = { Text("Значения в панели зума, через пробел") },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+                node {
+                    Column {
+                        Text(if (settings.teleFrom > 0f) "Телевик с %.1f×".format(settings.teleFrom) else "Телевик: не переключать")
+                        Slider(
+                            settings.teleFrom,
+                            { settings.teleFrom = if (it < 1.25f) 0f else (it * 2).roundToInt() / 2f },
+                            valueRange = 1f..10f,
+                        )
+                        val modules = remember { Lens.list(context.getSystemService(CameraManager::class.java), true) }
+                        val main = modules.firstOrNull { !it.isFront }
+                        val found = main?.let { findTele(modules, it, settings.teleLens) }
+                        Hint(
+                            if (found == null) "Отдельный телевик телефон приложениям не отдаёт: модуль переключает сама система."
+                            else "Телевик: ${found.label}, ≈%.0f мм".format(found.equivalentFocal) +
+                                ". Раньше своего фокусного он не включится."
+                        )
+                        Chips(
+                            listOf("" to "Авто") + modules.filter { !it.isFront && main != null && !it.sameAs(main) }
+                                .map { it.label to it.label },
+                            settings.teleLens,
+                        ) { settings.teleLens = it }
+                    }
                 }
                 node { Toggle("Сетка", settings.grid) { settings.grid = it } }
                 node { Toggle("Горизонт", settings.level) { settings.level = it } }
@@ -174,6 +207,17 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                 node { Toggle("Звук в видео", settings.audio) { settings.audio = it } }
             }
             InkTree("Оформление") {
+                node {
+                    Column {
+                        var scale by remember { mutableFloatStateOf(settings.uiScale) }
+                        Text("Масштаб интерфейса: ${(scale * 100).roundToInt()}%")
+                        // Применяется после отпускания, иначе ползунок уезжает из-под пальца.
+                        Slider(
+                            scale, { scale = it }, valueRange = 0.7f..1.2f,
+                            onValueChangeFinished = { settings.uiScale = scale },
+                        )
+                    }
+                }
                 node { Toggle("Цветная нефть", settings.colorful) { settings.colorful = it } }
                 node { Hint("Стиль ink machine из ČEZAR Devices. Идея дизайна «нефти»: Нарезанный (мод MargyT).") }
             }

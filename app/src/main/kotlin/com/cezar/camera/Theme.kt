@@ -12,6 +12,8 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cezar.camera.ink.*
@@ -21,7 +23,9 @@ val LocalAnimations = compositionLocalOf { true }
 
 /** Тёмная схема «ink machine» из ČEZAR Devices. */
 @Composable
-fun CezarTheme(colorful: Boolean, content: @Composable () -> Unit) {
+fun CezarTheme(colorful: Boolean, scale: Float = 1f, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val scaled = Density(density.density * scale, density.fontScale)
     val palette = inkPalette(dark = true, colorful = colorful)
     val text = Color(0xFFECEAF0)
     val background = Color(0xFF222126)
@@ -52,6 +56,7 @@ fun CezarTheme(colorful: Boolean, content: @Composable () -> Unit) {
     val sway = remember { InkSway() }
     val touch = remember { InkTouch() }
     CompositionLocalProvider(
+        LocalDensity provides scaled,
         LocalInk provides true,
         LocalInkPalette provides palette,
         LocalInkSway provides sway,

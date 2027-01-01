@@ -29,6 +29,10 @@ enum class Model(
         "realesr-general-x4v3.onnx", "Real-ESRGAN general x4v3",
         "восстановление деталей, шумоподавление, увеличение", "BSD-3-Clause", 4, 192, 24, "≈0,3 ГБ",
     ),
+    DETAIL(
+        "realesrgan-x2plus.onnx", "Real-ESRGAN x2plus (детали)",
+        "дорисовывает фактуру: волосы, ткань, листья (тяжёлая)", "BSD-3-Clause", 2, 192, 16, "≈1 ГБ",
+    ),
     SCUNET(
         "scunet-real-psnr.onnx", "SCUNet color real PSNR",
         "сильное шумоподавление (тяжёлая, очень медленная)", "Apache-2.0", 1, 256, 32, "≈1,5 ГБ",

@@ -28,7 +28,7 @@ class ProcessingService : Service() {
         )
         val notification = Notification.Builder(this, "processing")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle("ČEZAR Camera обрабатывает фото")
+            .setContentTitle("čezarcam обрабатывает фото")
             .build()
         // Сначала всегда startForeground: иначе Android завершит приложение.
         startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)

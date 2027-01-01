@@ -46,6 +46,16 @@ data class Lens(
     val awbModes: List<Int> =
         chars[CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES]?.toList() ?: emptyList()
 
+    /** Фокусное расстояние в пересчёте на кадр 35 мм; 0, если камера его не сообщает. */
+    val equivalentFocal: Float = run {
+        val focal = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.firstOrNull()
+        val size = chars[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]
+        if (focal == null || size == null) 0f
+        else focal * 43.27f / kotlin.math.hypot(size.width, size.height)
+    }
+
+    fun sameAs(other: Lens) = openId == other.openId && physicalId == other.physicalId
+
     val hasFlash = chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true
 
     /** Zoom limits exposed by this camera. */

@@ -7,7 +7,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.draw.clipToBounds
 import com.cezar.camera.ink.InkMenu
 import com.cezar.camera.ink.InkMenuItem
-import com.cezar.camera.ink.inkHeader
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Size
@@ -27,7 +26,15 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.OrientationEventListener
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.cezar.camera.pipeline.Filter
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.view.Surface
@@ -72,7 +79,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val settings = (application as CezarApp).settings
-            CezarTheme(settings.colorful) { PermissionGate { degrees } }
+            CezarTheme(settings.colorful, settings.uiScale) { PermissionGate { degrees } }
         }
     }
 
@@ -135,21 +142,101 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
         )
     }
     DisposableEffect(Unit) { onDispose { controller.release() } }
+    // Свернули — отдаём камеру, вернулись — открываем заново.
+    val owner = context as ComponentActivity
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) controller.resume()
+            if (event == Lifecycle.Event.ON_PAUSE) controller.pause()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
 
     val lenses = remember(settings.physicalLenses) { Lens.list(controller.manager, settings.physicalLenses) }
     if (lenses.isEmpty()) {
         Text("Камеры не найдены")
         return
     }
-    var lens by remember(lenses) { mutableStateOf(lenses.firstOrNull { !it.isFront } ?: lenses.first()) }
-    var shot by remember(lens) { mutableStateOf(ShotSettings()) }
+    val main = lenses.firstOrNull { !it.isFront } ?: lenses.first()
+    var base by remember(lenses) { mutableStateOf(main) }
     var mode by remember { mutableStateOf(CaptureMode.PHOTO) }
+    val videoMode = mode == CaptureMode.VIDEO
     var pro by remember { mutableStateOf(false) }
     var timer by remember { mutableIntStateOf(0) }
     var countdown by remember { mutableIntStateOf(0) }
     var recording by remember { mutableStateOf(false) }
     controller.onRecording = { recording = it }
-    val videoMode = mode == CaptureMode.VIDEO
+
+    // Телевик ищется среди всех модулей, включая физические сенсоры логической камеры.
+    var teleFailed by remember { mutableStateOf(false) }
+    val tele = remember(lenses, settings.teleLens) { findTele(Lens.list(controller.manager, true), main, settings.teleLens) }
+    val teleRatio = if (tele != null && main.equivalentFocal > 0f) tele.equivalentFocal / main.equivalentFocal else 1f
+    val autoTele = !videoMode && !teleFailed && tele != null && settings.teleFrom > 0f && base.sameAs(main)
+    val teleAt = maxOf(settings.teleFrom, teleRatio)
+
+    var total by remember(base) { mutableFloatStateOf(1f) }
+    var onTele by remember(base) { mutableStateOf(false) }
+    val useTele = autoTele && onTele
+    val lens = if (useTele) tele!! else base
+    val ratio = if (useTele) teleRatio else 1f
+    controller.onLensFailed = {
+        if (tele != null && it.sameAs(tele)) {
+            teleFailed = true
+            onTele = false
+            status = "Телевик не открылся отдельно, зум идёт через основную камеру"
+        }
+    }
+
+    // Физический сенсор зумируется только вырезкой; в видео вырезки нет.
+    val hardwareMax = if (lens.physicalId == null) lens.zoomRange.upper else 1f
+    val zoomMin = if (base.physicalId == null) base.zoomRange.lower else 1f
+    val videoMax = if (lens.physicalId == null) lens.zoomRange.upper else 1f
+    val zoomMax = maxOf(if (videoMode) videoMax else maxOf(settings.maxZoom, hardwareMax), zoomMin)
+    val local = total.coerceIn(zoomMin, zoomMax) / ratio
+    val optical = local.coerceIn(if (lens.physicalId == null) lens.zoomRange.lower else 1f, maxOf(hardwareMax, 1f))
+    val digital = if (videoMode) 1f else (local / optical).coerceAtLeast(1f)
+
+    var manual by remember(lens.openId, lens.physicalId) { mutableStateOf(ShotSettings()) }
+    val shot = manual.copy(zoom = optical, digital = digital)
+    LaunchedEffect(shot, lens.openId, lens.physicalId) { controller.update(shot) }
+
+    fun zoom(value: Float) {
+        val wanted = value.coerceIn(zoomMin, zoomMax)
+        total = wanted
+        // Запас на возврат, чтобы камера не переключалась туда-сюда на самой границе.
+        onTele = if (onTele) wanted >= maxOf(teleAt * 0.92f, teleRatio) else wanted >= teleAt
+    }
+
+    var zoomOpen by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    var lensMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(zoomOpen, total) {
+        if (zoomOpen) {
+            delay(4000)
+            zoomOpen = false
+        }
+    }
+
+    var focus by remember(lens.openId, lens.physicalId) { mutableStateOf<Offset?>(null) }
+    var focused by remember { mutableStateOf<Boolean?>(null) }
+    controller.onFocus = { ok -> if (ok == null) focus = null else focused = ok }
+
+    var statusVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(status) {
+        statusVisible = true
+        delay(5000)
+        statusVisible = false
+    }
+    var processingVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(processor.status, processor.busy) {
+        processingVisible = processor.status.isNotEmpty()
+        if (!processor.busy) {
+            delay(8000)
+            processingVisible = false
+        }
+    }
+
     val frame = if (videoMode) lens.videoPreviewSize else lens.previewSize
     val option = lens.videoOptions.firstOrNull { it.title == settings.videoQuality } ?: lens.videoOptions.firstOrNull()
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -161,63 +248,41 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
         ) microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    fun change(value: ShotSettings) {
-        shot = value
-        controller.update(value)
-    }
-    // Физический сенсор зумируется только вырезкой; в видео вырезки нет.
-    val hardware = lens.zoomRange
-    val hardwareMax = if (lens.physicalId == null) hardware.upper else 1f
-    val zoomMin = if (lens.physicalId == null) hardware.lower else 1f
-    val zoomMax = if (videoMode) maxOf(hardwareMax, zoomMin) else maxOf(settings.maxZoom, hardwareMax)
-    val total = shot.zoom * shot.digital
-    fun zoom(value: Float) {
-        val wanted = value.coerceIn(zoomMin, zoomMax)
-        val optical = wanted.coerceAtMost(maxOf(hardwareMax, zoomMin))
-        change(shot.copy(zoom = optical, digital = (wanted / optical).coerceAtLeast(1f)))
-    }
-    LaunchedEffect(videoMode) { if (videoMode && shot.digital > 1f) zoom(shot.zoom) }
     // Обработчики жестов живут дольше одной перерисовки, им нужны свежие значения.
-    val pinch by rememberUpdatedState { factor: Float -> zoom(shot.zoom * shot.digital * factor) }
-    val tap by rememberUpdatedState { x: Float, y: Float ->
-        controller.focusAt(0.5f + (x - 0.5f) / shot.digital, 0.5f + (y - 0.5f) / shot.digital)
+    val pinch by rememberUpdatedState { factor: Float -> zoom(total * factor) }
+    val tap by rememberUpdatedState { point: Offset, width: Int, height: Int ->
+        zoomOpen = false
+        filterOpen = false
+        focus = point
+        focused = null
+        if (manual.focusDiopters != null) manual = manual.copy(focusDiopters = null)
+        controller.focusAt(0.5f + (point.x / width - 0.5f) / digital, 0.5f + (point.y / height - 0.5f) / digital)
     }
-    LaunchedEffect(lens) { controller.update(shot) }
 
+    val shade = Color.Black.copy(alpha = 0.5f)
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().inkHeader(underStatusBar = true)
-                .horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-        ) {
-            lenses.forEach { item ->
-                Pill(item.label, item == lens, Modifier.padding(end = 6.dp), enabled = !recording) { lens = item }
-            }
-        }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // Видоискатель повторяет пропорции кадра: видно ровно то, что будет на снимке.
-            val ratio = frame.height.toFloat() / frame.width
             Box(
-                Modifier.aspectRatio(ratio)
+                Modifier.aspectRatio(frame.height.toFloat() / frame.width)
                     .clipToBounds()
-                    .pointerInput(lens) { detectTransformGestures { _, _, factor, _ -> if (factor != 1f) pinch(factor) } }
-                    .pointerInput(lens) {
-                        detectTapGestures { tap(it.x / size.width, it.y / size.height) }
-                    }
+                    .pointerInput(Unit) { detectTransformGestures { _, _, factor, _ -> if (factor != 1f) pinch(factor) } }
+                    .pointerInput(Unit) { detectTapGestures { tap(it, size.width, size.height) } }
             ) {
-                key(lens, frame) { Viewfinder(lens, frame, shot.digital, controller) }
+                key(lens.openId, lens.physicalId, frame) { Viewfinder(lens, frame, digital, settings.filter, controller) }
                 val crop = settings.aspect.ratio
                 if (!videoMode && crop != null) Canvas(Modifier.fillMaxSize()) {
                     // Затемняется то, что будет обрезано в обработанном фото.
-                    val shade = Color.Black.copy(alpha = 0.6f)
+                    val dim = Color.Black.copy(alpha = 0.6f)
                     val h = minOf(this.size.height, this.size.width * crop)
                     val w = h / crop
                     val x = (this.size.width - w) / 2
                     val y = (this.size.height - h) / 2
-                    drawRect(shade, Offset.Zero, Size(this.size.width, y))
-                    drawRect(shade, Offset(0f, y + h), Size(this.size.width, y))
-                    drawRect(shade, Offset(0f, y), Size(x, h))
-                    drawRect(shade, Offset(x + w, y), Size(x, h))
+                    drawRect(dim, Offset.Zero, Size(this.size.width, y))
+                    drawRect(dim, Offset(0f, y + h), Size(this.size.width, y))
+                    drawRect(dim, Offset(0f, y), Size(x, h))
+                    drawRect(dim, Offset(x + w, y), Size(x, h))
                 }
                 if (settings.grid) Canvas(Modifier.fillMaxSize()) {
                     for (i in 1..2) {
@@ -228,70 +293,112 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                     }
                 }
                 if (settings.level) Level()
+                focus?.let { point ->
+                    Canvas(Modifier.fillMaxSize()) {
+                        val color = when (focused) {
+                            true -> Color.Green
+                            false -> Color(0xFFFF8A65)
+                            null -> Color.White
+                        }
+                        drawCircle(color, 34.dp.toPx(), point, style = Stroke(2.dp.toPx()))
+                        drawCircle(color, 3.dp.toPx(), point)
+                    }
+                }
             }
-            if (countdown > 0) Text("$countdown", style = MaterialTheme.typography.displayLarge)
-        }
-        Text(status, Modifier.align(Alignment.CenterHorizontally).padding(2.dp), style = MaterialTheme.typography.bodySmall)
-        if (processor.status.isNotEmpty()) {
-            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(processor.status, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                if (processor.busy) TextButton(onClick = processor::cancel) { Text("Отмена") }
+            if (countdown > 0) Text("$countdown", style = MaterialTheme.typography.displayLarge, color = Color.White)
+
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (lens.hasFlash) Chip("Свет", shot.torch) { manual = manual.copy(torch = !manual.torch) }
+                    Chip(if (timer == 0) "Таймер" else "$timer с", timer != 0) { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 } }
+                    Chip("Сетка", settings.grid) { settings.grid = !settings.grid }
+                    Chip("PRO", pro) { pro = !pro }
+                    Box {
+                        Chip(if (useTele) "Телевик" else moduleName(base), false, enabled = !recording) { lensMenu = true }
+                        DropdownMenu(lensMenu, onDismissRequest = { lensMenu = false }) {
+                            lenses.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Text((if (item.sameAs(base)) "✓ " else "") + item.label) },
+                                    onClick = {
+                                        lensMenu = false
+                                        base = item
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (statusVisible) Text(
+                    status, Modifier.padding(top = 4.dp).background(shade, CircleShape).padding(horizontal = 10.dp, vertical = 2.dp),
+                    color = Color.White, style = MaterialTheme.typography.labelSmall,
+                )
+                if (processingVisible) Row(
+                    Modifier.padding(top = 4.dp).background(shade, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(processor.status, Modifier.weight(1f, fill = false), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    if (processor.busy) Text(
+                        "Отмена", Modifier.clickable(onClick = processor::cancel).padding(start = 10.dp),
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (pro) ProPanel(lens, shot) { manual = it }
+                if (filterOpen) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    Filter.entries.forEach { item ->
+                        Pill(item.title, settings.filter == item, Modifier.padding(end = 6.dp)) { settings.filter = item }
+                    }
+                }
+                if (zoomMax > zoomMin) {
+                    if (zoomOpen) Column(Modifier.fillMaxWidth().background(shade, RoundedCornerShape(24.dp)).padding(8.dp)) {
+                        // Логарифмическая шкала: малые значения не сжимаются у левого края.
+                        val span = kotlin.math.ln(zoomMax / zoomMin)
+                        Slider(
+                            value = (kotlin.math.ln(total.coerceIn(zoomMin, zoomMax) / zoomMin) / span).coerceIn(0f, 1f),
+                            onValueChange = { zoom(zoomMin * kotlin.math.exp(it * span)) },
+                        )
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            settings.zoomSteps.split(' ').mapNotNull { it.replace(',', '.').toFloatOrNull() }
+                                .filter { it >= zoomMin - 0.01f && it <= zoomMax + 0.01f }
+                                .forEach { step ->
+                                    Pill(
+                                        step.toString().removeSuffix(".0") + "×",
+                                        kotlin.math.abs(total - step) < 0.05f,
+                                        Modifier.padding(end = 6.dp),
+                                    ) { zoom(step) }
+                                }
+                        }
+                    } else Chip("%.1f×".format(total) + if (useTele) " · теле" else "", false) { zoomOpen = true }
+                }
             }
         }
 
         Column(Modifier.fillMaxWidth().inkFooter()) {
-            if (zoomMax > zoomMin) {
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("%.1f×".format(total), Modifier.width(56.dp), color = MaterialTheme.colorScheme.primary)
-                    // Логарифмическая шкала: малые значения не сжимаются у левого края.
-                    val span = kotlin.math.ln(zoomMax / zoomMin)
-                    Slider(
-                        value = (kotlin.math.ln(total / zoomMin) / span).coerceIn(0f, 1f),
-                        onValueChange = { zoom(zoomMin * kotlin.math.exp(it * span)) },
-                    )
-                }
-                val steps = settings.zoomSteps.split(' ').mapNotNull { it.replace(',', '.').toFloatOrNull() }
-                    .filter { it >= zoomMin - 0.01f && it <= zoomMax + 0.01f }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-                    steps.forEach { step ->
-                        Pill(
-                            step.toString().removeSuffix(".0") + "×",
-                            kotlin.math.abs(total - step) < 0.05f,
-                            Modifier.padding(end = 6.dp),
-                        ) { zoom(step) }
-                    }
-                }
-            }
-            if (pro) ProPanel(lens, shot, ::change)
-            if (videoMode) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
+            if (videoMode) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                 lens.videoOptions.forEach { item ->
                     Pill(item.title, item == option, Modifier.padding(end = 6.dp), enabled = !recording) {
                         settings.videoQuality = item.title
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 CaptureMode.entries.forEach { item ->
-                    Pill(item.title, mode == item, Modifier.padding(end = 6.dp), enabled = !recording) { mode = item }
-                }
-                Pill("AI", settings.aiEnabled) { settings.aiEnabled = !settings.aiEnabled }
-            }
-            Text(
-                if (settings.aiEnabled) "${settings.profile.title} · ${settings.style.title}" else "AI выключен",
-                Modifier.align(Alignment.CenterHorizontally),
-                style = MaterialTheme.typography.labelSmall,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = { pro = !pro }) { Text(if (pro) "PRO ✓" else "PRO") }
-                TextButton(onClick = { settings.grid = !settings.grid }) { Text(if (settings.grid) "Сетка ✓" else "Сетка") }
-                TextButton(onClick = { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 } }) { Text("Таймер $timer с") }
-                if (lens.hasFlash) TextButton(onClick = { change(shot.copy(torch = !shot.torch)) }) {
-                    Text(if (shot.torch) "Свет ✓" else "Свет")
+                    Text(
+                        item.title,
+                        Modifier.clip(CircleShape).clickable(enabled = !recording) { mode = item }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = if (mode == item) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                    )
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(6.dp)) {
-                Pill("⟲", false, Modifier.align(Alignment.CenterStart).padding(start = 20.dp), enabled = !recording) {
-                    lenses.firstOrNull { it.isFront != lens.isFront }?.let { lens = it }
+            Box(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                Row(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) {
+                    Pill("⟲", false, Modifier.padding(end = 6.dp), enabled = !recording) {
+                        lenses.firstOrNull { it.isFront != base.isFront }?.let { base = it }
+                    }
+                    Pill("Фильтр", settings.filter != Filter.NONE) { filterOpen = !filterOpen }
                 }
                 Shutter(videoMode, recording, countdown == 0, Modifier.align(Alignment.Center)) {
                     if (videoMode) {
@@ -302,14 +409,17 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                             controller.startVideo(it, degrees(), audio)
                         }
                     } else scope.launch {
-                        for (s in timer downTo 1) {
-                            countdown = s
+                        for (second in timer downTo 1) {
+                            countdown = second
                             delay(1000)
                         }
                         countdown = 0
                         val frames = if (mode == CaptureMode.NIGHT) recipeFor(settings.profile, settings.custom).burstFrames else 1
                         controller.capture(degrees(), mode, frames)
                     }
+                }
+                Pill("AI", settings.aiEnabled, Modifier.align(Alignment.CenterEnd).padding(end = 84.dp)) {
+                    settings.aiEnabled = !settings.aiEnabled
                 }
             }
         }
@@ -326,6 +436,35 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
         )
     }
     }
+}
+
+/** Полупрозрачная кнопка поверх видоискателя. */
+@Composable
+private fun Chip(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        text,
+        Modifier.clip(CircleShape)
+            .background(if (selected) colors.primary else Color.Black.copy(alpha = 0.5f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        color = if (selected) colors.onPrimary else Color.White,
+        style = MaterialTheme.typography.labelMedium, maxLines = 1,
+    )
+}
+
+private fun moduleName(lens: Lens) = when {
+    lens.isFront -> "Фронт"
+    lens.equivalentFocal > 0f -> "%.0f мм".format(lens.equivalentFocal)
+    else -> "Камера"
+}
+
+/** Самый длиннофокусный задний модуль (или выбранный в настройках), заметно длиннее основного. */
+fun findTele(all: List<Lens>, main: Lens, chosen: String): Lens? {
+    val back = all.filter { !it.isFront && !it.sameAs(main) }
+    back.firstOrNull { it.label == chosen }?.let { return it }
+    return back.filter { main.equivalentFocal > 0f && it.equivalentFocal >= main.equivalentFocal * 1.5f }
+        .maxByOrNull { it.equivalentFocal }
 }
 
 /** Линия горизонта по датчику гравитации; зеленеет, когда телефон ровно. */
@@ -359,7 +498,7 @@ private fun BoxScope.Level() {
 }
 
 @Composable
-private fun Viewfinder(lens: Lens, size: android.util.Size, digital: Float, controller: CameraController) {
+private fun Viewfinder(lens: Lens, size: android.util.Size, digital: Float, filter: Filter, controller: CameraController) {
     AndroidView(
         modifier = Modifier.fillMaxSize().background(Color.Black),
         factory = { context ->
@@ -386,6 +525,10 @@ private fun Viewfinder(lens: Lens, size: android.util.Size, digital: Float, cont
         },
         update = { view ->
             view.tag = digital
+            view.setLayerPaint(
+                if (filter == Filter.NONE) null
+                else Paint().apply { colorFilter = ColorMatrixColorFilter(filter.previewMatrix()) },
+            )
             if (view.isAvailable) configurePreviewTransform(view, lens, size, digital)
         },
     )

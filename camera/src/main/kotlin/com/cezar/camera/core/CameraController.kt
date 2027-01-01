@@ -32,6 +32,13 @@ class CameraController(
     /** Оригинал сохранён; кадры переданы на обработку. */
     private val onCaptured: (Captured) -> Unit,
 ) {
+    /** В UI-потоке: навёлся ли фокус после касания; null — возврат к непрерывному фокусу. */
+    var onFocus: (Boolean?) -> Unit = {}
+    /** В UI-потоке: объектив не настраивается (бывает у отдельных физических сенсоров). */
+    var onLensFailed: (Lens) -> Unit = {}
+    private var active = true
+    private var opening = false
+    private var retries = 0
     /** Вызывается в UI-потоке при старте и остановке записи. */
     var onRecording: (Boolean) -> Unit = {}
     private val video = VideoRecorder(context.applicationContext)
@@ -73,51 +80,78 @@ class CameraController(
 
     private var lastPreview: TotalCaptureResult? = null
     private var focusPoint: Pair<Float, Float>? = null
+    private var focusReported = false
+    private var focusSerial = 0
 
     private var shot: Shot? = null
 
     private fun status(message: String) = mainHandler.post { onStatus(message) }
     private fun saved(uri: Uri, info: String) = mainHandler.post { onSaved(uri, info) }
 
-    @SuppressLint("MissingPermission")
     fun open(newLens: Lens, surface: Surface) = handler.post {
         closeNow()
-        val gen = generation
         lens = newLens
         preview = surface
+        retries = 0
+        openDevice()
+    }
+
+    /** Приложение свёрнуто: отдаём камеру системе, иначе она отберёт её с ошибкой. */
+    fun pause() = handler.post {
+        active = false
+        closeDevice()
+    }
+
+    fun resume() = handler.post {
+        active = true
+        retries = 0
+        if (device == null && !opening) openDevice()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openDevice() {
+        val newLens = lens ?: return
+        if (!active || preview?.isValid != true) return
+        val gen = generation
+        opening = true
         lastPreview = null
         focusPoint = null
         try {
             manager.openCamera(newLens.openId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     if (gen != generation) return camera.close()
+                    opening = false
                     device = camera
                     createSession(gen, withRaw = settings.saveRaw && newLens.rawSize != null)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
-                    if (gen == generation) {
-                        device = null
-                        dropVideo()
-                        session?.close()
-                        session = null
-                        status("Камера отключена")
-                    }
+                    if (gen == generation) retry("Камера отключена")
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    if (gen == generation) {
-                        device = null
-                        dropVideo()
-                        status("Ошибка камеры: $error")
-                    }
+                    if (gen == generation) retry("Ошибка камеры: $error")
                 }
             }, handler)
         } catch (e: Exception) {
-            status("Камера не открылась: ${e.message}")
+            retry("Камера не открылась: ${e.message}")
         }
+    }
+
+    /** Камера часто занята лишь мгновение (сворачивание, звонок), поэтому открываем снова. */
+    private fun retry(message: String) {
+        closeDevice()
+        if (!active) return
+        if (retries >= 5) {
+            status(message)
+            return
+        }
+        retries++
+        status("Камера занята, пробую снова…")
+        val gen = generation
+        handler.postDelayed({ if (gen == generation && device == null && !opening) openDevice() }, 400L * retries)
     }
 
     private fun createSession(gen: Int, withRaw: Boolean) {
@@ -163,6 +197,7 @@ class CameraController(
                     return
                 }
                 session = s
+                retries = 0
                 applyPreview()
                 status(if (rawReader != null) "Готово · RAW включён" else if (l.rawSize != null) "Готово · JPEG (RAW выключен)" else "Готово · JPEG")
             }
@@ -173,7 +208,10 @@ class CameraController(
                 if (withRaw) {
                     status("RAW-сессия не поддерживается, переключаюсь на JPEG")
                     createSession(gen, withRaw = false)
-                } else status("Не удалось настроить потоки камеры")
+                } else {
+                    status("Не удалось настроить потоки камеры")
+                    mainHandler.post { onLensFailed(l) }
+                }
             }
         }
         try {
@@ -187,7 +225,10 @@ class CameraController(
             )
         } catch (e: Exception) {
             if (withRaw) createSession(gen, withRaw = false)
-            else status("Сессия не создана: ${e.message}")
+            else {
+                status("Сессия не создана: ${e.message}")
+                mainHandler.post { onLensFailed(l) }
+            }
         }
     }
 
@@ -284,6 +325,15 @@ class CameraController(
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             lastPreview = result
+            if (focusPoint == null || focusReported) return
+            val state = result[CaptureResult.CONTROL_AF_STATE] ?: return
+            if (state == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                state == CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
+            ) {
+                focusReported = true
+                val ok = state == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED
+                mainHandler.post { onFocus(ok) }
+            }
         }
     }
 
@@ -293,15 +343,31 @@ class CameraController(
         val camera = device ?: return@post
         val active = session ?: return@post
         val surface = preview ?: return@post
-        if ((l.chars[CameraCharacteristics.CONTROL_MAX_REGIONS_AF] ?: 0) < 1 || shot != null) return@post
+        if (shot != null) return@post
+        if ((l.chars[CameraCharacteristics.CONTROL_MAX_REGIONS_AF] ?: 0) < 1) {
+            status("У этой камеры фиксированный фокус")
+            return@post
+        }
         focusPoint = x to y
+        focusReported = false
+        val serial = ++focusSerial
+        handler.postDelayed({
+            if (serial == focusSerial && shot == null) {
+                focusPoint = null
+                applyPreview()
+                mainHandler.post { onFocus(null) }
+            }
+        }, 6000)
         try {
             val trigger = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
                 apply(l, forPreview = true)
-                set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
             }
+            // Сначала сбросить прежнюю блокировку, затем запустить наведение на новую точку.
+            trigger.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
+            active.capture(trigger.build(), null, handler)
             applyPreview()
+            trigger.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
             active.capture(trigger.build(), null, handler)
         } catch (e: Exception) {
             status("Фокус: ${e.message}")
@@ -603,7 +669,14 @@ class CameraController(
     }
 
     private fun closeNow() {
+        closeDevice()
+        preview?.release()
+        preview = null
+    }
+
+    private fun closeDevice() {
         generation++
+        opening = false
         shot?.raw?.close()
         shot = null
         dropVideo()
@@ -615,8 +688,6 @@ class CameraController(
         jpegReader = null
         rawReader?.close()
         rawReader = null
-        preview?.release()
-        preview = null
     }
 }
 
