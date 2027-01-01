@@ -61,7 +61,7 @@ class AppSettings(context: Context) {
         get() = flag("physical", false)
         set(v) = write { putBoolean("physical", v) }
     var zoomSteps: String
-        get() = read { prefs.getString("zoomSteps", "0.6 1 2 3 6 10")!! }
+        get() = read { prefs.getString("zoomSteps", "0.6 1 2 3 6 10 20 30")!! }
         set(v) = write { putString("zoomSteps", v) }
 
     var threads: Int
@@ -88,6 +88,13 @@ class AppSettings(context: Context) {
     var videoQuality: String
         get() = read { prefs.getString("video", "1080p30")!! }
         set(v) = write { putString("video", v) }
+
+    var maxZoom: Float
+        get() = number("maxZoom", 30f)
+        set(v) = write { putFloat("maxZoom", v) }
+    var colorful: Boolean
+        get() = flag("colorful", true)
+        set(v) = write { putBoolean("colorful", v) }
 
     var custom: Recipe
         get() = read {

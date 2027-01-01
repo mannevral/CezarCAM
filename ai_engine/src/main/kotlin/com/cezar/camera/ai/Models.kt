@@ -56,6 +56,9 @@ object Sessions {
         get() = Build.VERSION.SDK_INT >= 31 &&
             (Build.SOC_MANUFACTURER.equals("QTI", true) || Build.SOC_MANUFACTURER.contains("Qualcomm", true))
 
+    fun has(context: Context, name: String): Boolean =
+        runCatching { context.assets.openFd("models/$name").close() }.isSuccess
+
     private fun unpack(context: Context, name: String): File {
         val file = File(context.filesDir, name)
         val size = context.assets.openFd("models/$name").use { it.length }

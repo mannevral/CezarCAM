@@ -15,4 +15,6 @@ class Captured(
     val jpegs: List<ByteArray>,
     val ratios: List<Float>,
     val mode: CaptureMode,
+    /** Во сколько раз кадры вырезаны программным зумом. */
+    val digital: Float = 1f,
 )

@@ -44,13 +44,14 @@ class Processor(private val context: Context, private val settings: AppSettings)
 
     fun submit(shot: Captured) {
         val needed = settings.aiEnabled || shot.jpegs.size > 1 ||
-            shot.mode == CaptureMode.PORTRAIT || settings.aspect != Aspect.FULL
+            shot.mode == CaptureMode.PORTRAIT || settings.aspect != Aspect.FULL ||
+            shot.digital > 1.01f
         if (!needed) return
         if (queued >= 2) {
             status = "Очередь занята: сохранён только оригинал"
             return
         }
-        enqueue { id -> process(id, shot.name, shot.jpegs, shot.ratios, shot.mode) }
+        enqueue { id -> process(id, shot.name, shot.jpegs, shot.ratios, shot.mode, digital = shot.digital) }
     }
 
     fun reprocess(uri: Uri, name: String, profile: Profile, portrait: Boolean) = enqueue { id ->
@@ -103,6 +104,7 @@ class Processor(private val context: Context, private val settings: AppSettings)
         ratios: List<Float>,
         mode: CaptureMode,
         profile: Profile = settings.profile,
+        digital: Float = 1f,
     ) {
         val started = System.currentTimeMillis()
         val notes = mutableListOf<String>()
@@ -121,17 +123,22 @@ class Processor(private val context: Context, private val settings: AppSettings)
         if (recipe.denoiser) {
             image = infer(id, image, Model.SCUNET, image.width, image.height, recipe.denoiseStrength, notes)
         }
-        val factor = if (recipe.upscale == 0) autoUpscale(image.width.toLong() * image.height) else recipe.upscale
+        var factor = (if (recipe.upscale == 0) autoUpscale(image.width.toLong() * image.height) else recipe.upscale).toFloat()
+        // После программного зума возвращаем разрешение нейросетью (не больше чем в 4 раза).
+        if (settings.aiEnabled && recipe.restorer != null && digital > 1.01f) {
+            factor = maxOf(factor, minOf(digital, 4f))
+            notes += "зум: вырезка ×%.1f".format(digital)
+        }
         var width = image.width
         var height = image.height
-        if (factor > 1) {
+        if (factor > 1.01f) {
             // Ограничение по памяти: результат занимает 4 байта на пиксель.
             val device = Device(context)
             val maxPixels = minOf(100_000_000L, device.availableRam / 12)
             val wanted = width.toLong() * height * factor * factor
             val real = if (wanted > maxPixels) {
                 maxOf(1f, sqrt(maxPixels.toDouble() / (width.toLong() * height)).toFloat())
-            } else factor.toFloat()
+            } else factor
             width = (width * real).toInt()
             height = (height * real).toInt()
             if (real < factor) notes += "увеличение ограничено памятью: ×%.1f".format(real)
@@ -357,8 +364,9 @@ class Processor(private val context: Context, private val settings: AppSettings)
         val colors = Small.of(px, small.width, small.height)
         val luminance = colors.luma()
         val vision = Vision(context)
-
-        val faces = if (faceStage) vision.faces(small, rotation) else emptyList()
+        val hasFaces = faceStage && Sessions.has(context, "yunet.onnx")
+        if (faceStage && !hasFaces) notes += "лица: модели нет в APK"
+        val faces = if (hasFaces) vision.faces(small, rotation) else emptyList()
         val lifts = faces.map { face ->
             var sum = 0f
             for (j in 1..5) for (i in 1..5) {
@@ -367,11 +375,13 @@ class Processor(private val context: Context, private val settings: AppSettings)
             // Светлее делаем только тёмные лица.
             ((0.5f - sum / 25f) * 0.8f).coerceIn(0f, 0.3f)
         }
-        if (faceStage) notes += "лиц: ${faces.size} (YuNet)"
+        if (hasFaces) notes += "лиц: ${faces.size} (YuNet)"
 
         var person: Gray? = null
         var background: Small? = null
-        if (portrait) {
+        if (portrait && !Sessions.has(context, "pphumanseg.onnx")) {
+            notes += "портрет: модели нет в APK"
+        } else if (portrait) {
             val mask = vision.person(small, rotation)
             val refined = guided(
                 Gray(small.width, small.height, FloatArray(px.size) {

@@ -2,6 +2,8 @@ package com.cezar.camera.core
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.camera2.*
@@ -35,6 +37,7 @@ class CameraController(
     private val video = VideoRecorder(context.applicationContext)
     private var recordFps = 30
 
+    private val cacheDir = context.cacheDir
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val store = PhotoStore(context)
     private val thread = HandlerThread("cezar-camera").apply { start() }
@@ -53,7 +56,13 @@ class CameraController(
     private var lens: Lens? = null
     private var settings = ShotSettings()
 
-    private class Shot(val wantRaw: Boolean, val orientation: Int, val mode: CaptureMode, val count: Int) {
+    private class Shot(
+        val wantRaw: Boolean,
+        val orientation: Int,
+        val mode: CaptureMode,
+        val count: Int,
+        val digital: Float,
+    ) {
         val name = "CEZAR_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         /** JPEG и метаданные сопоставляются по времени сенсора. */
         val jpegs = sortedMapOf<Long, ByteArray>()
@@ -429,7 +438,7 @@ class CameraController(
             else -> List(frames.coerceIn(1, 8)) { 1f }
         }
         val wantRaw = settings.saveRaw && rawReader != null && factors.size == 1
-        val current = Shot(wantRaw, orientation, mode, factors.size)
+        val current = Shot(wantRaw, orientation, mode, factors.size, settings.digital)
         shot = current
         status(if (factors.size > 1) "Держите телефон неподвижно · ${factors.size} кадров" else "Съёмка…")
         try {
@@ -502,7 +511,7 @@ class CameraController(
         if (current.wantRaw && current.raw == null) return
         shot = null
         val results = current.results.values.toList()
-        val jpegs = current.jpegs.values.toList()
+        var jpegs = current.jpegs.values.toList()
         val result = results[0]
         fun exposureOf(r: CaptureResult) =
             (r[CaptureResult.SENSOR_EXPOSURE_TIME] ?: 1L).toDouble() * (r[CaptureResult.SENSOR_SENSITIVITY] ?: 100)
@@ -511,6 +520,7 @@ class CameraController(
         try {
             ioExecutor.execute {
                 try {
+                    if (current.digital > 1.01f) jpegs = jpegs.map { cropCenter(it, current.digital) }
                     val uri = store.save("${current.name}.jpg", "image/jpeg") { it.write(jpegs[0]) }
                     var info = describe(result)
                     if (rawImage != null) {
@@ -533,7 +543,7 @@ class CameraController(
                     }
                     if (jpegs.size > 1) info += " · кадров: ${jpegs.size}"
                     saved(uri, info)
-                    mainHandler.post { onCaptured(Captured(current.name, uri, jpegs, ratios, current.mode)) }
+                    mainHandler.post { onCaptured(Captured(current.name, uri, jpegs, ratios, current.mode, current.digital)) }
                 } catch (e: Exception) {
                     rawImage?.close()
                     status("Не сохранено: ${e.message}")
@@ -542,6 +552,31 @@ class CameraController(
         } catch (e: Exception) {
             rawImage?.close()
             status("Не удалось запустить сохранение: ${e.message}")
+        }
+    }
+
+    /** Вырезает центр кадра и сохраняет поворот и параметры съёмки. */
+    private fun cropCenter(jpeg: ByteArray, factor: Float): ByteArray {
+        val source = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
+        val w = (source.width / factor).toInt()
+        val h = (source.height / factor).toInt()
+        val part = Bitmap.createBitmap(source, (source.width - w) / 2, (source.height - h) / 2, w, h)
+        val file = java.io.File.createTempFile("zoom", ".jpg", cacheDir)
+        try {
+            file.outputStream().use { part.compress(Bitmap.CompressFormat.JPEG, 97, it) }
+            val from = ExifInterface(java.io.ByteArrayInputStream(jpeg))
+            val to = ExifInterface(file.path)
+            listOf(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.TAG_DATETIME, ExifInterface.TAG_MAKE,
+                ExifInterface.TAG_MODEL, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER,
+                ExifInterface.TAG_ISO_SPEED_RATINGS, ExifInterface.TAG_FOCAL_LENGTH,
+            ).forEach { tag -> from.getAttribute(tag)?.let { to.setAttribute(tag, it) } }
+            to.saveAttributes()
+            return file.readBytes()
+        } finally {
+            file.delete()
+            part.recycle()
+            source.recycle()
         }
     }
 

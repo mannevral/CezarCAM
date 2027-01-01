@@ -10,6 +10,8 @@ data class ShotSettings(
     val focusDiopters: Float? = null,
     val awbMode: Int = CameraMetadata.CONTROL_AWB_MODE_AUTO,
     val zoom: Float = 1f,
+    /** Программный зум поверх аппаратного: вырезка из центра кадра. */
+    val digital: Float = 1f,
     val torch: Boolean = false,
     val saveRaw: Boolean = false,
 ) {
