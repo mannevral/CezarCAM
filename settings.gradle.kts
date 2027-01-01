@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "cezar-camera"
-include(":app", ":camera", ":camera_controls")
+include(":app", ":camera", ":camera_controls", ":image_pipeline", ":ai_engine")

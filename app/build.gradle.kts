@@ -10,8 +10,9 @@ android {
         applicationId = "com.cezar.camera"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
     buildTypes {
         release {
@@ -20,6 +21,9 @@ android {
         }
     }
     buildFeatures { compose = true }
+    androidResources { noCompress += "onnx" }
+    // Библиотеки QNN для DSP должны лежать в файловой системе, а не внутри APK.
+    packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -29,6 +33,8 @@ android {
 dependencies {
     implementation(project(":camera"))
     implementation(project(":camera_controls"))
+    implementation(project(":image_pipeline"))
+    implementation(project(":ai_engine"))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.9.3")

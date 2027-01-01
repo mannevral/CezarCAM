@@ -1,6 +1,20 @@
 package com.cezar.camera
 
 import android.Manifest
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Size
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import com.cezar.camera.ai.recipeFor
+import com.cezar.camera.core.CaptureMode
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -81,60 +95,117 @@ private fun PermissionGate(degrees: () -> Int) {
         granted = it
     }
     LaunchedEffect(Unit) { if (!granted) request.launch(Manifest.permission.CAMERA) }
-    if (granted) CameraScreen(degrees)
+    if (granted) App(degrees)
     else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Button(onClick = { request.launch(Manifest.permission.CAMERA) }) { Text("Разрешить камеру") }
     }
 }
 
 @Composable
-private fun CameraScreen(degrees: () -> Int) {
+private fun App(degrees: () -> Int) {
+    val context = LocalContext.current.applicationContext
+    val settings = (context as CezarApp).settings
+    val processor = (context as CezarApp).processor
+    var screen by remember { mutableStateOf("camera") }
+    when (screen) {
+        "settings" -> {
+            BackHandler { screen = "camera" }
+            SettingsScreen(settings) { screen = "camera" }
+        }
+        "gallery" -> GalleryScreen(processor) { screen = "camera" }
+        else -> CameraScreen(degrees, settings, processor) { screen = it }
+    }
+}
+
+@Composable
+private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: Processor, open: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("Запуск…") }
-    var lastUri by remember { mutableStateOf<Uri?>(null) }
     val controller = remember {
         CameraController(
             context.applicationContext,
             onStatus = { status = it },
-            onSaved = { uri, info -> lastUri = uri; status = info },
+            onSaved = { _, info -> status = info },
+            onCaptured = processor::submit,
         )
     }
     DisposableEffect(Unit) { onDispose { controller.release() } }
 
-    val lenses = remember { Lens.list(controller.manager) }
+    val lenses = remember(settings.physicalLenses) { Lens.list(controller.manager, settings.physicalLenses) }
     if (lenses.isEmpty()) {
         Text("Камеры не найдены")
         return
     }
-    var lens by remember { mutableStateOf(lenses.firstOrNull { !it.isFront } ?: lenses.first()) }
-    var settings by remember { mutableStateOf(ShotSettings()) }
+    var lens by remember(lenses) { mutableStateOf(lenses.firstOrNull { !it.isFront } ?: lenses.first()) }
+    var shot by remember(lens) { mutableStateOf(ShotSettings()) }
+    var mode by remember { mutableStateOf(CaptureMode.PHOTO) }
     var pro by remember { mutableStateOf(false) }
-    var grid by remember { mutableStateOf(false) }
     var timer by remember { mutableIntStateOf(0) }
     var countdown by remember { mutableIntStateOf(0) }
-
-    fun change(value: ShotSettings) {
-        settings = value
-        controller.update(value)
+    var recording by remember { mutableStateOf(false) }
+    controller.onRecording = { recording = it }
+    val videoMode = mode == CaptureMode.VIDEO
+    val frame = if (videoMode) lens.videoPreviewSize else lens.previewSize
+    val option = lens.videoOptions.firstOrNull { it.title == settings.videoQuality } ?: lens.videoOptions.firstOrNull()
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (!it) settings.audio = false
+    }
+    LaunchedEffect(videoMode) {
+        if (videoMode && settings.audio &&
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    fun change(value: ShotSettings) {
+        shot = value
+        controller.update(value)
+    }
+    fun zoom(value: Float) = change(shot.copy(zoom = value.coerceIn(lens.zoomRange.lower, lens.zoomRange.upper)))
+    // Обработчики жестов живут дольше одной перерисовки, им нужны свежие значения.
+    val pinch by rememberUpdatedState { factor: Float -> zoom(shot.zoom * factor) }
+    LaunchedEffect(lens) { controller.update(shot) }
+
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-            lenses.forEach { item ->
-                FilterChip(
-                    selected = item == lens,
-                    onClick = { lens = item; change(ShotSettings()) },
-                    label = { Text(item.label) },
-                    modifier = Modifier.padding(end = 6.dp),
-                )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                lenses.forEach { item ->
+                    FilterChip(
+                        selected = item == lens,
+                        enabled = !recording,
+                        onClick = { lens = item },
+                        label = { Text(item.label) },
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
             }
+            TextButton(onClick = { open("settings") }) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            // Экран портретный, а размеры сенсора альбомные, поэтому стороны меняются местами.
-            Box(Modifier.fillMaxSize()) {
-                key(lens) { Viewfinder(lens, controller) }
-                if (grid) Canvas(Modifier.fillMaxSize()) {
+            // Видоискатель повторяет пропорции кадра: видно ровно то, что будет на снимке.
+            val ratio = frame.height.toFloat() / frame.width
+            Box(
+                Modifier.aspectRatio(ratio)
+                    .pointerInput(lens) { detectTransformGestures { _, _, factor, _ -> if (factor != 1f) pinch(factor) } }
+                    .pointerInput(lens) {
+                        detectTapGestures { controller.focusAt(it.x / size.width, it.y / size.height) }
+                    }
+            ) {
+                key(lens, frame) { Viewfinder(lens, frame, controller) }
+                val crop = settings.aspect.ratio
+                if (!videoMode && crop != null) Canvas(Modifier.fillMaxSize()) {
+                    // Затемняется то, что будет обрезано в обработанном фото.
+                    val shade = Color.Black.copy(alpha = 0.6f)
+                    val h = minOf(this.size.height, this.size.width * crop)
+                    val w = h / crop
+                    val x = (this.size.width - w) / 2
+                    val y = (this.size.height - h) / 2
+                    drawRect(shade, Offset.Zero, Size(this.size.width, y))
+                    drawRect(shade, Offset(0f, y + h), Size(this.size.width, y))
+                    drawRect(shade, Offset(0f, y), Size(x, h))
+                    drawRect(shade, Offset(x + w, y), Size(x, h))
+                }
+                if (settings.grid) Canvas(Modifier.fillMaxSize()) {
                     for (i in 1..2) {
                         val x = size.width * i / 3
                         val y = size.height * i / 3
@@ -142,67 +213,91 @@ private fun CameraScreen(degrees: () -> Int) {
                         drawLine(Color.White.copy(alpha = 0.5f), Offset(0f, y), Offset(size.width, y))
                     }
                 }
+                if (settings.level) Level()
             }
             if (countdown > 0) Text("$countdown", style = MaterialTheme.typography.displayLarge)
         }
-        Text(status, Modifier.align(Alignment.CenterHorizontally).padding(4.dp))
+        Text(status, Modifier.align(Alignment.CenterHorizontally).padding(2.dp), style = MaterialTheme.typography.bodySmall)
+        if (processor.status.isNotEmpty()) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(processor.status, Modifier.weight(1f), color = Lavender, style = MaterialTheme.typography.bodySmall)
+                if (processor.busy) TextButton(onClick = processor::cancel) { Text("Отмена") }
+            }
+        }
 
-        val zoomRange = lens.zoomRange
-        if (zoomRange.upper > zoomRange.lower) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Приближение", color = Color.White, modifier = Modifier.weight(1f))
-                    Text("%.1f×".format(settings.zoom), color = Lavender, style = MaterialTheme.typography.titleLarge)
-                }
-                Slider(
-                    value = settings.zoom.coerceIn(zoomRange.lower, zoomRange.upper),
-                    onValueChange = { change(settings.copy(zoom = it)) },
-                    valueRange = zoomRange.lower..zoomRange.upper,
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf(1f, 2f, 3f, 5f, 10f).filter { it >= zoomRange.lower && it <= zoomRange.upper }
-                        .forEach { step ->
-                            TextButton(onClick = { change(settings.copy(zoom = step)) }) {
-                                Text("${step.toInt()}×", color = if (kotlin.math.abs(settings.zoom-step)<0.05f) Lavender else Color.White)
-                            }
-                        }
+        val range = lens.zoomRange
+        if (range.upper > range.lower) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("%.1f×".format(shot.zoom), Modifier.width(52.dp), color = Lavender)
+                Slider(shot.zoom.coerceIn(range.lower, range.upper), onValueChange = ::zoom, valueRange = range.lower..range.upper)
+            }
+            val steps = settings.zoomSteps.split(' ').mapNotNull { it.replace(',', '.').toFloatOrNull() }
+                .filter { it >= range.lower - 0.01f && it <= range.upper }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Center) {
+                steps.forEach { step ->
+                    TextButton(onClick = { zoom(step) }) {
+                        Text(
+                            step.toString().removeSuffix(".0") + "×",
+                            color = if (kotlin.math.abs(shot.zoom - step) < 0.05f) Lavender else Color.White,
+                        )
+                    }
                 }
             }
         }
-        if (pro) ProPanel(lens, settings, ::change)
+        if (pro) ProPanel(lens, shot, ::change)
 
+        if (videoMode) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Center) {
+            lens.videoOptions.forEach { item ->
+                FilterChip(
+                    item == option, enabled = !recording, onClick = { settings.videoQuality = item.title },
+                    label = { Text(item.title) }, modifier = Modifier.padding(end = 6.dp),
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CaptureMode.entries.forEach { item ->
+                FilterChip(mode == item, enabled = !recording, onClick = { mode = item }, label = { Text(item.title) })
+            }
+            FilterChip(settings.aiEnabled, onClick = { settings.aiEnabled = !settings.aiEnabled }, label = { Text("AI") })
+        }
+        Text(
+            if (settings.aiEnabled) "${settings.profile.title} · ${settings.style.title}" else "AI выключен",
+            Modifier.align(Alignment.CenterHorizontally),
+            style = MaterialTheme.typography.labelSmall,
+        )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             TextButton(onClick = { pro = !pro }) { Text(if (pro) "PRO ✓" else "PRO") }
-            TextButton(onClick = { grid = !grid }) { Text(if (grid) "Сетка ✓" else "Сетка") }
-            TextButton(onClick = { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 } }) {
-                Text("Таймер $timer с")
-            }
-            if (lens.hasFlash) TextButton(onClick = { change(settings.copy(torch = !settings.torch)) }) {
-                Text(if (settings.torch) "Свет ✓" else "Свет")
+            TextButton(onClick = { settings.grid = !settings.grid }) { Text(if (settings.grid) "Сетка ✓" else "Сетка") }
+            TextButton(onClick = { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 } }) { Text("Таймер $timer с") }
+            if (lens.hasFlash) TextButton(onClick = { change(shot.copy(torch = !shot.torch)) }) {
+                Text(if (shot.torch) "Свет ✓" else "Свет")
             }
         }
-        Box(Modifier.fillMaxWidth().padding(12.dp)) {
-            TextButton(
-                enabled = lastUri != null,
-                modifier = Modifier.align(Alignment.CenterStart),
-                onClick = {
-                    val view = Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(lastUri, "image/jpeg")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    runCatching { context.startActivity(view) }
-                },
-            ) { Text("Снимок") }
+        Box(Modifier.fillMaxWidth().padding(8.dp)) {
+            TextButton(enabled = !recording, modifier = Modifier.align(Alignment.CenterStart), onClick = { open("gallery") }) { Text("Галерея") }
             Button(
                 enabled = countdown == 0,
-                modifier = Modifier.size(76.dp).align(Alignment.Center),
-                onClick = {
+                colors = ButtonDefaults.buttonColors(containerColor = if (videoMode) Color.Red else Lavender),
+                shape = if (recording) RoundedCornerShape(12.dp) else CircleShape,
+                modifier = Modifier.size(72.dp).align(Alignment.Center),
+                onClick = onClick@{
+                    if (videoMode) {
+                        if (recording) controller.stopVideo()
+                        else option?.let {
+                            val audio = settings.audio &&
+                                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            controller.startVideo(it, degrees(), audio)
+                        }
+                        return@onClick
+                    }
                     scope.launch {
                         for (s in timer downTo 1) {
                             countdown = s
                             delay(1000)
                         }
                         countdown = 0
-                        controller.capture(degrees())
+                        val frames = if (mode == CaptureMode.NIGHT) recipeFor(settings.profile, settings.custom).burstFrames else 1
+                        controller.capture(degrees(), mode, frames)
                     }
                 },
             ) {}
@@ -210,21 +305,51 @@ private fun CameraScreen(degrees: () -> Int) {
     }
 }
 
+/** Линия горизонта по датчику гравитации; зеленеет, когда телефон ровно. */
 @Composable
-private fun Viewfinder(lens: Lens, controller: CameraController) {
+private fun BoxScope.Level() {
+    val context = LocalContext.current
+    var roll by remember { mutableFloatStateOf(0f) }
+    DisposableEffect(Unit) {
+        val manager = context.getSystemService(SensorManager::class.java)
+        val sensor = manager.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val (x, y) = event.values
+                // Когда телефон лежит плашмя, горизонт не определён.
+                if (x * x + y * y > 9f) {
+                    val angle = Math.toDegrees(kotlin.math.atan2(x, y).toDouble()).toFloat()
+                    roll += (angle - 90f * kotlin.math.round(angle / 90f) - roll) * 0.3f
+                }
+            }
+            override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit
+        }
+        sensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+        onDispose { manager.unregisterListener(listener) }
+    }
+    Canvas(Modifier.matchParentSize()) {
+        val color = if (kotlin.math.abs(roll) < 1f) Color.Green else Color.White.copy(alpha = 0.7f)
+        rotate(roll) {
+            drawLine(color, Offset(center.x - size.width / 6, center.y), Offset(center.x + size.width / 6, center.y), 3f)
+        }
+    }
+}
+
+@Composable
+private fun Viewfinder(lens: Lens, size: android.util.Size, controller: CameraController) {
     AndroidView(
         modifier = Modifier.fillMaxSize().background(Color.Black),
         factory = { context ->
             TextureView(context).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                        texture.setDefaultBufferSize(lens.previewSize.width, lens.previewSize.height)
-                        configurePreviewTransform(this@apply, lens)
+                        texture.setDefaultBufferSize(size.width, size.height)
+                        configurePreviewTransform(this@apply, lens, size)
                         controller.open(lens, Surface(texture))
                     }
 
                     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
-                        configurePreviewTransform(this@apply, lens)
+                        configurePreviewTransform(this@apply, lens, size)
                     }
 
                     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
@@ -236,46 +361,38 @@ private fun Viewfinder(lens: Lens, controller: CameraController) {
                 }
             }
         },
-        update = { view -> if (view.isAvailable) configurePreviewTransform(view, lens) },
+        update = { view -> if (view.isAvailable) configurePreviewTransform(view, lens, size) },
     )
 }
 
-/** Rotates the landscape camera buffer into the portrait view and center-crops it without stretching. */
-private fun configurePreviewTransform(view: TextureView, lens: Lens) {
-    val width = view.width
-    val height = view.height
+/**
+ * TextureView сам поворачивает кадр сенсора под вертикальный экран и растягивает его на всю область.
+ * Повторный поворот на ориентацию сенсора клал картинку набок, поэтому здесь только масштаб.
+ * Поворот нужен лишь если система всё же повернула окно (планшеты, складные).
+ */
+private fun configurePreviewTransform(view: TextureView, lens: Lens, size: android.util.Size) {
+    val width = view.width.toFloat()
+    val height = view.height.toFloat()
     if (width <= 0 || height <= 0) return
-
-    val displayDegrees = when (view.display?.rotation ?: android.view.Surface.ROTATION_0) {
-        android.view.Surface.ROTATION_90 -> 90
-        android.view.Surface.ROTATION_180 -> 180
-        android.view.Surface.ROTATION_270 -> 270
-        else -> 0
-    }
-    val rotation = if (lens.isFront) {
-        (lens.sensorOrientation + displayDegrees) % 360
+    val rotation = view.display?.rotation ?: Surface.ROTATION_0
+    val bufferW = size.width.toFloat()
+    val bufferH = size.height.toFloat()
+    val sideways = lens.sensorOrientation % 180 != 0
+    val matrix = Matrix()
+    if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
+        val viewRect = RectF(0f, 0f, width, height)
+        val bufferRect = RectF(0f, 0f, bufferH, bufferW)
+        bufferRect.offset(viewRect.centerX() - bufferRect.centerX(), viewRect.centerY() - bufferRect.centerY())
+        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+        val scale = maxOf(height / bufferH, width / bufferW)
+        matrix.postScale(scale, scale, width / 2, height / 2)
+        matrix.postRotate(90f * (rotation - 2), width / 2, height / 2)
     } else {
-        (lens.sensorOrientation - displayDegrees + 360) % 360
-    }
-
-    val centerX = width / 2f
-    val centerY = height / 2f
-    val viewRect = RectF(0f, 0f, width.toFloat(), height.toFloat())
-    // Keep the camera buffer in its native coordinate space. TextureView applies
-    // the sensor-to-display rotation around the view center, then center-crops.
-    val bufferRect = RectF(
-        0f, 0f,
-        lens.previewSize.width.toFloat(),
-        lens.previewSize.height.toFloat(),
-    )
-    bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-    val matrix = Matrix().apply {
-        setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-        val rotatedWidth = if (rotation % 180 == 0) bufferRect.width() else bufferRect.height()
-        val rotatedHeight = if (rotation % 180 == 0) bufferRect.height() else bufferRect.width()
-        val scale = maxOf(width / rotatedWidth, height / rotatedHeight)
-        postScale(scale, scale, centerX, centerY)
-        postRotate(rotation.toFloat(), centerX, centerY)
+        val contentW = if (sideways) bufferH else bufferW
+        val contentH = if (sideways) bufferW else bufferH
+        val scale = minOf(width / contentW, height / contentH)
+        matrix.setScale(contentW * scale / width, contentH * scale / height, width / 2, height / 2)
+        if (rotation == Surface.ROTATION_180) matrix.postRotate(180f, width / 2, height / 2)
     }
     view.setTransform(matrix)
 }

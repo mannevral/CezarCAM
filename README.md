@@ -1,63 +1,79 @@
-# ČEZAR Camera 0.1.1 — Phase 1 hardening
+# ČEZAR Camera 0.3.0
 
-This archive contains a hardened Phase 1 camera foundation. It is still an early prototype and has **not been device-tested** in this environment.
+## Сборка
+GitHub: загрузить всё содержимое папки (включая `.github`), Actions → Build APK, скачать `cezar-camera-apk`.
+Перед сборкой workflow сам скачивает официальные веса, проверяет SHA-256 и конвертирует их в ONNX.
 
-## Build
+Локально (JDK 17, Android SDK 35, Python 3.12):
 
-### GitHub Actions
-1. Upload the contents of this directory to a GitHub repository (include the hidden `.github` directory).
-2. Open **Actions → Build APK**.
-3. Download the `cezar-camera-apk` artifact.
+    pip install torch==2.16.0 onnx onnxruntime einops timm numpy
+    python tools/fetch_models.py
+    ./gradlew assembleDebug
 
-The workflow installs Android SDK 35, uses JDK 17 and builds both debug and release variants with the checked-in Gradle Wrapper.
+Перед установкой удалите прежнюю версию: каждая сборка на CI подписана новым отладочным ключом.
+Снимки останутся в DCIM/CEZAR, но встроенная галерея покажет только снятые новой установкой.
 
-### Local build
-Requirements: JDK 17 and Android SDK Platform 35.
+## Модули
+| Модуль | Содержимое |
+|---|---|
+| camera | Camera2, объективы, серии, брекетинг, DNG, MediaStore |
+| camera_controls | ручной режим |
+| image_pipeline | выравнивание, стекинг, слияние экспозиций, свет и цвет, тайлинг (чистый Kotlin) |
+| ai_engine | ONNX Runtime + QNN, модели, профили, люди и лица, тест устройства |
+| app | камера, настройки, обработка, галерея |
 
-```bash
-chmod +x ./gradlew
-./gradlew assembleDebug
-```
+## Модели
+| Модель | Задача | Лицензия репозитория | Источник весов |
+|---|---|---|---|
+| realesr-general-x4v3 | детали, шум, увеличение | BSD-3-Clause | релиз xinntao/Real-ESRGAN v0.2.5.0 |
+| realesr-general-wdn-x4v3 | мягкий вариант | BSD-3-Clause | там же |
+| SCUNet color real PSNR | сильное шумоподавление | Apache-2.0 (cszn/SCUNet) | релиз cszn/KAIR v1.0 (репозиторий MIT) |
 
-Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
+Отдельной лицензии именно на веса авторы не указывают. Перед коммерческим использованием
+проверьте это и условия обучающих наборов данных.
+| PP-HumanSeg | маска человека для портрета | Apache-2.0 | OpenCV Zoo |
+| YuNet | поиск лиц | MIT | OpenCV Zoo |
 
-The current release variant is signed with the debug signing configuration for test distribution only. Do not publish it to an app store. Configure a private release keystore before public distribution.
+## Ускорение
+- Авто: NPU (QNN HTP), затем GPU (QNN Adreno), затем CPU. SCUNet в «Авто» всегда на CPU.
+- QNN работает только на Snapdragon. `com.qualcomm.qti:qnn-runtime` распространяется по лицензии Qualcomm,
+  перед публикацией приложения прочитайте её.
+- Что реально подключилось, пишется после обработки и в тесте телефона.
+- Сборка только arm64-v8a: 32-битные телефоны не поддерживаются.
 
-## Phase 1 functionality
+## Профили (требования оценочные, на телефонах не измерены)
+| Профиль | Этапы | Ночная серия | Ориентир ОЗУ |
+|---|---|---|---|
+| Lite | WDN ×1 | 4 | от 4 ГБ |
+| Balanced | General ×1 | 6 | от 6 ГБ |
+| Advanced | General ×2 | 6 | от 8 ГБ |
+| Ultra | SCUNet, затем General ×2 | 8 | от 12 ГБ |
+| Custom | по выбору | 2–8 | |
 
-- Camera2 camera enumeration, including physical camera IDs exposed by the device.
-- Preview via `TextureView`, with rotation and aspect-ratio transform rather than stretching a landscape buffer into a portrait view.
-- JPEG capture and optional DNG capture.
-- RAW output is added to the capture session only when RAW saving is enabled; switching RAW on/off reconfigures the session.
-- Manual ISO and exposure time when the selected camera advertises manual sensor support.
-- Exposure compensation, manual focus where supported, and available AWB presets.
-- Digital/Camera2 zoom where exposed by the camera characteristics, including API 29 crop-region fallback.
-- Torch, grid and timer.
-- Photo/DNG writes run on a dedicated I/O executor instead of the Camera2 callback thread.
-- Camera callbacks that update UI status are dispatched to the main thread.
+Скорость на телефонах не измерена. Без NPU обработка 12 Мп может занимать минуты, Ultra — больше десяти.
+Обработка продолжается в фоне (служба с уведомлением). Оригинал сохраняется до обработки.
 
-## Important limitations
+## Проверено при разработке
+- Все три ONNX совпадают с PyTorch и запускаются в ONNX Runtime 1.22.
+- Тестовая зашумлённая картинка 256×256, PSNR: исходная 22,0 дБ; WDN 24,7; General 25,9; SCUNet 28,6.
+- Стек из 8 синтетических кадров: 28,2 → 36,9 дБ. Выравнивание нашло заданные сдвиги.
+- Тайлинг: швов нет.
+- Разбор выхода YuNet в Kotlin совпадает с OpenCV.
+- Размытие фона не переносит цвет человека на фон.
+- Типы Kotlin проверены компилятором. Полная сборка APK и запуск на телефоне НЕ выполнялись.
+- Видео, QNN, фоновая служба и интерфейс без телефона не проверялись вовсе.
 
-- Camera capabilities depend on the Android vendor's Camera2 implementation. Third-party apps may not see every lens, full-resolution mode or vendor feature available to the stock camera.
-- Physical camera outputs and RAW support vary by device. A failed RAW session falls back to JPEG.
-- This phase does not implement multi-frame HDR, burst alignment, computational night mode, AI enhancement, AI upscaling, video, a full gallery or an editor.
-- Zoom is constrained by the selected camera's reported capabilities. It is not optical zoom unless the hardware and Camera2 implementation provide it.
-- The preview transform is designed for normal phone display orientations; verify front-camera mirroring and rotation on actual devices.
+## Что является алгоритмом, а не нейросетью
+Небо и растения (по цвету), свет на лицах, смягчение бликов, свет и цвет, HDR, стекинг.
 
-## Architecture
+## Не реализовано
+- Нейросетевое восстановление лиц (GFPGAN, CodeFormer).
+- Нейросетевая семантика: вода, архитектура, еда, животные, ночные источники света.
+- Распознавание отражений, стекла и металла.
+- Дебаглюр, режим 50+ Мп, температура цвета в кельвинах, RAW-просмотрщик.
+- Пауза видео, HDR-видео, выбор кодека.
+- Постоянный ключ подписи.
 
-- `camera`: Camera2 controller, lens capabilities and MediaStore photo writer.
-- `camera_controls`: Pro controls backed by CameraCharacteristics.
-- `app`: Compose camera UI and preview.
-
-## Next validation on OnePlus 13s
-
-1. Check every exposed rear/front camera entry and whether each opens.
-2. Verify preview orientation, aspect ratio and crop in portrait and landscape device orientations.
-3. Test ISO and exposure changes while watching the actual preview and inspect EXIF values.
-4. Test manual focus and AWB presets where advertised.
-5. Test zoom at minimum, intermediate and maximum values.
-6. Capture JPEG, then enable RAW and capture JPEG + DNG.
-7. Check that repeated capture and lens switching do not freeze or crash the app.
-
-Do not start Phase 2 until these checks pass. No AI model or computational photography stage is included yet.
+Коррекция дисторсии, аберраций и шума в момент съёмки выполняется процессором камеры телефона, если он это умеет.
+HDR: слияние трёх экспозиций с весами в низком разрешении (не пирамидальное).
+Выравнивание исправляет только сдвиг кадра, не поворот.

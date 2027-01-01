@@ -103,13 +103,33 @@ data class Lens(
             .maxBy { it.width.toLong() * it.height }
     }
 
+    /** 16:9-превью для видео, чтобы в кадре было то же, что в записи. */
+    val videoPreviewSize: Size = map.getOutputSizes(SurfaceTexture::class.java)
+        .filter { it.width <= 1920 && it.height <= 1080 && it.width * 9 == it.height * 16 }
+        .maxByOrNull { it.width } ?: previewSize
+
+    val videoOptions: List<VideoOption> = run {
+        val sizes = map.getOutputSizes(android.media.MediaRecorder::class.java).orEmpty()
+        val ranges = chars[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
+        listOf(3840 to 2160, 1920 to 1080, 1280 to 720).flatMap { (w, h) ->
+            val size = sizes.firstOrNull { it.width == w && it.height == h } ?: return@flatMap emptyList()
+            val duration = map.getOutputMinFrameDuration(android.media.MediaRecorder::class.java, size)
+            listOf(30, 60).filter { fps ->
+                ranges.any { it.upper == fps } && (duration == 0L || duration <= 1_000_000_000L / fps + 100_000)
+            }.map { VideoOption(w, h, it) }
+        }
+    }
+
     companion object {
-        fun list(manager: CameraManager): List<Lens> =
+        fun list(manager: CameraManager, physical: Boolean = false): List<Lens> =
             manager.cameraIdList.flatMap { id ->
                 val chars = manager.getCameraCharacteristics(id)
-                // Physical IDs belong to a logical multi-camera. Exposing them as
-                // independent choices creates duplicates and disables HAL lens switching.
-                listOfNotNull(make(id, null, chars))
+                // Физические сенсоры показываются только по настройке: они дублируют
+                // логическую камеру и отключают автоматическое переключение объективов.
+                val sensors = if (physical) chars.physicalCameraIds.sorted().mapNotNull { pid ->
+                    runCatching { make(id, pid, manager.getCameraCharacteristics(pid)) }.getOrNull()
+                } else emptyList()
+                listOfNotNull(make(id, null, chars)) + sensors
             }
 
         private fun make(

@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.camera2.*
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ExifInterface
@@ -26,7 +27,14 @@ class CameraController(
     context: Context,
     private val onStatus: (String) -> Unit,
     private val onSaved: (Uri, String) -> Unit,
+    /** Оригинал сохранён; кадры переданы на обработку. */
+    private val onCaptured: (Captured) -> Unit,
 ) {
+    /** Вызывается в UI-потоке при старте и остановке записи. */
+    var onRecording: (Boolean) -> Unit = {}
+    private val video = VideoRecorder(context.applicationContext)
+    private var recordFps = 30
+
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val store = PhotoStore(context)
     private val thread = HandlerThread("cezar-camera").apply { start() }
@@ -45,12 +53,17 @@ class CameraController(
     private var lens: Lens? = null
     private var settings = ShotSettings()
 
-    private class Shot(val wantRaw: Boolean, val orientation: Int) {
+    private class Shot(val wantRaw: Boolean, val orientation: Int, val mode: CaptureMode, val count: Int) {
         val name = "CEZAR_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        var jpeg: ByteArray? = null
+        /** JPEG и метаданные сопоставляются по времени сенсора. */
+        val jpegs = sortedMapOf<Long, ByteArray>()
+        val results = sortedMapOf<Long, TotalCaptureResult>()
         var raw: Image? = null
-        var result: TotalCaptureResult? = null
+        var reference = 0
     }
+
+    private var lastPreview: TotalCaptureResult? = null
+    private var focusPoint: Pair<Float, Float>? = null
 
     private var shot: Shot? = null
 
@@ -63,6 +76,8 @@ class CameraController(
         val gen = generation
         lens = newLens
         preview = surface
+        lastPreview = null
+        focusPoint = null
         try {
             manager.openCamera(newLens.openId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
@@ -75,6 +90,7 @@ class CameraController(
                     camera.close()
                     if (gen == generation) {
                         device = null
+                        dropVideo()
                         session?.close()
                         session = null
                         status("Камера отключена")
@@ -85,6 +101,7 @@ class CameraController(
                     camera.close()
                     if (gen == generation) {
                         device = null
+                        dropVideo()
                         status("Ошибка камеры: $error")
                     }
                 }
@@ -102,14 +119,14 @@ class CameraController(
         jpegReader?.close()
         rawReader?.close()
 
-        val jpeg = ImageReader.newInstance(l.jpegSize.width, l.jpegSize.height, ImageFormat.JPEG, 2)
+        val jpeg = ImageReader.newInstance(l.jpegSize.width, l.jpegSize.height, ImageFormat.JPEG, 4)
         jpeg.setOnImageAvailableListener({ reader ->
             val image = reader.acquireNextImage() ?: return@setOnImageAvailableListener
             image.use {
                 val buffer = it.planes[0].buffer
                 val bytes = ByteArray(buffer.remaining())
                 buffer.get(bytes)
-                shot?.jpeg = bytes
+                shot?.jpegs?.put(it.timestamp, bytes)
             }
             finishIfReady()
         }, handler)
@@ -197,6 +214,14 @@ class CameraController(
         if (s.focusDiopters != null && l.minFocusDistance > 0f) {
             set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
             set(CaptureRequest.LENS_FOCUS_DISTANCE, s.focusDiopters.coerceIn(0f, l.minFocusDistance))
+        } else if (focusPoint != null) {
+            set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+            meteringRect(l, focusPoint!!.first, focusPoint!!.second)?.let {
+                set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it))
+                if ((l.chars[CameraCharacteristics.CONTROL_MAX_REGIONS_AE] ?: 0) > 0) {
+                    set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it))
+                }
+            }
         } else if (l.continuousAf) {
             set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         }
@@ -206,6 +231,28 @@ class CameraController(
         else set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
 
         applyZoom(l, s.zoom)
+    }
+
+    /** Аппаратные коррекции процессора камеры для фотографии. */
+    private fun CaptureRequest.Builder.applyQuality(l: Lens) {
+        fun best(key: CameraCharacteristics.Key<IntArray>, target: CaptureRequest.Key<Int>, value: Int) {
+            if (l.chars[key]?.contains(value) == true) set(target, value)
+        }
+        best(
+            CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES,
+            CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
+            CameraMetadata.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY,
+        )
+        best(
+            CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES,
+            CaptureRequest.DISTORTION_CORRECTION_MODE,
+            CameraMetadata.DISTORTION_CORRECTION_MODE_HIGH_QUALITY,
+        )
+        best(
+            CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES,
+            CaptureRequest.NOISE_REDUCTION_MODE,
+            CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY,
+        )
     }
 
     private fun CaptureRequest.Builder.applyZoom(l: Lens, zoom: Float) {
@@ -225,6 +272,115 @@ class CameraController(
         }
     }
 
+    private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            lastPreview = result
+        }
+    }
+
+    /** Точка в координатах видоискателя 0..1 (экран вертикальный). */
+    fun focusAt(x: Float, y: Float) = handler.post {
+        val l = lens ?: return@post
+        val camera = device ?: return@post
+        val active = session ?: return@post
+        val surface = preview ?: return@post
+        if ((l.chars[CameraCharacteristics.CONTROL_MAX_REGIONS_AF] ?: 0) < 1 || shot != null) return@post
+        focusPoint = x to y
+        try {
+            val trigger = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+                apply(l, forPreview = true)
+                set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+            }
+            applyPreview()
+            active.capture(trigger.build(), null, handler)
+        } catch (e: Exception) {
+            status("Фокус: ${e.message}")
+        }
+    }
+
+    private fun meteringRect(l: Lens, x: Float, y: Float): MeteringRectangle? {
+        val array = l.chars[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE] ?: return null
+        val vx = if (l.isFront) 1f - x else x
+        val (u, v) = when (l.sensorOrientation) {
+            90 -> y to 1f - vx
+            270 -> 1f - y to vx
+            180 -> 1f - vx to 1f - y
+            else -> vx to y
+        }
+        val half = array.width() / 20
+        val cx = (u * array.width()).toInt().coerceIn(half, array.width() - half)
+        val cy = (v * array.height()).toInt().coerceIn(half, array.height() - half)
+        return MeteringRectangle(cx - half, cy - half, half * 2, half * 2, MeteringRectangle.METERING_WEIGHT_MAX - 1)
+    }
+
+    fun startVideo(option: VideoOption, deviceDegrees: Int, audio: Boolean) = handler.post {
+        val camera = device ?: return@post
+        val l = lens ?: return@post
+        val view = preview ?: return@post
+        if (video.surface != null || shot != null) return@post
+        val sign = if (l.isFront) -1 else 1
+        try {
+            val surface = video.prepare(option, (l.sensorOrientation + sign * deviceDegrees + 360) % 360, audio)
+            recordFps = option.fps
+            session?.close()
+            session = null
+            val gen = generation
+            val outputs = listOf(view, surface).map { s ->
+                OutputConfiguration(s).apply { l.physicalId?.let { setPhysicalCameraId(it) } }
+            }
+            camera.createCaptureSession(
+                SessionConfiguration(
+                    SessionConfiguration.SESSION_REGULAR, outputs, { handler.post(it) },
+                    object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(s: CameraCaptureSession) {
+                            if (gen != generation) return
+                            session = s
+                            try {
+                                applyPreview()
+                                video.start()
+                                mainHandler.post { onRecording(true) }
+                                status("Идёт запись")
+                            } catch (e: Exception) {
+                                abortVideo("Запись не началась: ${e.message}")
+                            }
+                        }
+
+                        override fun onConfigureFailed(s: CameraCaptureSession) {
+                            if (gen == generation) abortVideo("Камера не поддерживает ${option.title}")
+                        }
+                    },
+                )
+            )
+        } catch (e: Exception) {
+            abortVideo("Видео: ${e.message}")
+        }
+    }
+
+    private fun abortVideo(message: String) {
+        video.finish()
+        mainHandler.post { onRecording(false) }
+        status(message)
+        createSession(generation, withRaw = lens?.rawSize != null)
+    }
+
+    fun stopVideo() = handler.post {
+        if (video.surface == null) return@post
+        runCatching { session?.stopRepeating() }
+        session?.close()
+        session = null
+        val saved = video.finish()
+        mainHandler.post { onRecording(false) }
+        status(if (saved) "Видео сохранено в DCIM/CEZAR" else "Запись слишком короткая, файл удалён")
+        createSession(generation, withRaw = lens?.rawSize != null)
+    }
+
+    private fun dropVideo() {
+        if (video.surface == null) return
+        video.finish()
+        mainHandler.post { onRecording(false) }
+    }
+
     private fun applyPreview() {
         val camera = device ?: return
         val activeSession = session ?: return
@@ -232,47 +388,85 @@ class CameraController(
         val surface = preview ?: return
         if (!surface.isValid) return
         try {
-            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            val request = camera.createCaptureRequest(
+                if (video.surface != null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
+            ).apply {
                 addTarget(surface)
+                video.surface?.let {
+                    addTarget(it)
+                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(recordFps, recordFps))
+                    if (l.chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
+                            ?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+                    ) set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                }
                 apply(l, forPreview = true)
             }
-            activeSession.setRepeatingRequest(request.build(), null, handler)
+            activeSession.setRepeatingRequest(request.build(), previewCallback, handler)
         } catch (e: Exception) {
             status("Превью: ${e.message}")
         }
     }
 
-    /** [deviceDegrees] is the clockwise device orientation, rounded to 90 degrees. */
-    fun capture(deviceDegrees: Int) = handler.post {
+    /** [deviceDegrees]: поворот телефона по часовой стрелке, кратный 90. */
+    fun capture(deviceDegrees: Int, mode: CaptureMode, frames: Int) = handler.post {
         val camera = device ?: return@post
         val activeSession = session ?: return@post
         val l = lens ?: return@post
         if (shot != null) return@post
-        // Camera2 JPEG orientation is sensor orientation minus device rotation for back cameras.
-        // Front cameras use the opposite direction because their sensor is mirrored.
-        val sign = if (l.isFront) 1 else -1
+        // Задняя камера: сенсор + поворот телефона; фронтальная: сенсор - поворот.
+        val sign = if (l.isFront) -1 else 1
         val orientation = (l.sensorOrientation + sign * deviceDegrees + 360) % 360
-        val current = Shot(settings.saveRaw && rawReader != null, orientation)
+
+        val base = lastPreview
+        val baseIso = base?.get(CaptureResult.SENSOR_SENSITIVITY)
+        val baseTime = base?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        val canBracket = l.isoRange != null && l.exposureRange != null &&
+            baseIso != null && baseTime != null && !settings.manualExposure
+        // Эталон (0 EV) всегда первый. Без ручного сенсора HDR превращается в стек одной экспозиции.
+        val factors: List<Float> = when {
+            mode == CaptureMode.HDR && canBracket -> listOf(1f, 0.25f, 4f)
+            mode == CaptureMode.HDR -> List(3) { 1f }
+            else -> List(frames.coerceIn(1, 8)) { 1f }
+        }
+        val wantRaw = settings.saveRaw && rawReader != null && factors.size == 1
+        val current = Shot(wantRaw, orientation, mode, factors.size)
         shot = current
-        status("Съёмка…")
+        status(if (factors.size > 1) "Держите телефон неподвижно · ${factors.size} кадров" else "Съёмка…")
         try {
-            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                addTarget(jpegReader!!.surface)
-                if (current.wantRaw) addTarget(rawReader!!.surface)
-                apply(l, forPreview = false)
-                set(CaptureRequest.JPEG_ORIENTATION, orientation)
-                set(CaptureRequest.JPEG_QUALITY, 97.toByte())
-                if (l.hasFlash && !settings.torch && !settings.manualExposure) {
-                    set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON_AUTO_FLASH)
-                }
+            val requests = factors.map { factor ->
+                camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                    addTarget(jpegReader!!.surface)
+                    if (current.wantRaw) addTarget(rawReader!!.surface)
+                    apply(l, forPreview = false)
+                    applyQuality(l)
+                    set(CaptureRequest.JPEG_ORIENTATION, orientation)
+                    set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+                    if (factors.size > 1) set(CaptureRequest.CONTROL_AWB_LOCK, true)
+                    if (mode == CaptureMode.HDR && canBracket) {
+                        var time = (baseTime!! * factor.toDouble()).toLong()
+                        var iso = baseIso!!.toDouble()
+                        // Длиннее 1/15 с не держим с рук: остаток добираем чувствительностью.
+                        val limit = maxOf(66_000_000L, baseTime)
+                        if (time > limit) {
+                            iso *= time.toDouble() / limit
+                            time = limit
+                        }
+                        set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                        set(CaptureRequest.SENSOR_EXPOSURE_TIME, l.exposureRange!!.clamp(time))
+                        set(CaptureRequest.SENSOR_SENSITIVITY, l.isoRange!!.clamp(iso.toInt()))
+                    } else if (factors.size > 1) {
+                        set(CaptureRequest.CONTROL_AE_LOCK, true)
+                    }
+                }.build()
             }
-            activeSession.capture(request.build(), object : CameraCaptureSession.CaptureCallback() {
+            val callback = object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(
                     session: CameraCaptureSession,
                     request: CaptureRequest,
                     result: TotalCaptureResult,
                 ) {
-                    current.result = result
+                    val time = result[CaptureResult.SENSOR_TIMESTAMP] ?: result.frameNumber
+                    current.results[time] = result
                     finishIfReady()
                 }
 
@@ -280,8 +474,16 @@ class CameraController(
                     session: CameraCaptureSession,
                     request: CaptureRequest,
                     failure: CaptureFailure,
-                ) = fail("Снимок не получен")
-            }, handler)
+                ) {
+                    if (shot === current) fail("Снимок не получен")
+                }
+            }
+            if (requests.size == 1) activeSession.capture(requests[0], callback, handler)
+            else activeSession.captureBurst(requests, callback, handler)
+            val exposure = settings.exposureNs ?: 0L
+            handler.postDelayed({
+                if (shot === current) fail("Камера не отдала кадры вовремя")
+            }, 8000L + current.count * exposure / 1_000_000L)
         } catch (e: Exception) {
             fail("Съёмка: ${e.message}")
         }
@@ -296,15 +498,20 @@ class CameraController(
     private fun finishIfReady() {
         val current = shot ?: return
         val l = lens ?: return
-        val jpeg = current.jpeg ?: return
-        val result = current.result ?: return
+        if (current.jpegs.size < current.count || current.results.size < current.count) return
         if (current.wantRaw && current.raw == null) return
         shot = null
+        val results = current.results.values.toList()
+        val jpegs = current.jpegs.values.toList()
+        val result = results[0]
+        fun exposureOf(r: CaptureResult) =
+            (r[CaptureResult.SENSOR_EXPOSURE_TIME] ?: 1L).toDouble() * (r[CaptureResult.SENSOR_SENSITIVITY] ?: 100)
+        val ratios = results.map { (exposureOf(it) / exposureOf(result)).toFloat() }
         val rawImage = current.raw
         try {
             ioExecutor.execute {
                 try {
-                    val uri = store.save("${current.name}.jpg", "image/jpeg") { it.write(jpeg) }
+                    val uri = store.save("${current.name}.jpg", "image/jpeg") { it.write(jpegs[0]) }
                     var info = describe(result)
                     if (rawImage != null) {
                         rawImage.use { raw ->
@@ -324,7 +531,9 @@ class CameraController(
                             }
                         }
                     }
+                    if (jpegs.size > 1) info += " · кадров: ${jpegs.size}"
                     saved(uri, info)
+                    mainHandler.post { onCaptured(Captured(current.name, uri, jpegs, ratios, current.mode)) }
                 } catch (e: Exception) {
                     rawImage?.close()
                     status("Не сохранено: ${e.message}")
@@ -362,6 +571,7 @@ class CameraController(
         generation++
         shot?.raw?.close()
         shot = null
+        dropVideo()
         session?.close()
         session = null
         device?.close()
