@@ -168,14 +168,14 @@ private fun App(degrees: () -> Int) {
     }
 }
 
-/** Oil guide: liquid trim belongs to the instruction card; controls are highlighted without arrows. */
+/** Простая подсказка: затемнение снимается только с уже существующих элементов интерфейса. */
 @Composable
 private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
     val title: String
     val body: String
     val action: String?
     when (step) {
-        0 -> { title = "Добро пожаловать в ČEZARCam"; body = "Это ваша камера. Откройте нефтяное меню в правом нижнем углу — там находятся настройки и галерея."; action = null }
+        0 -> { title = "Добро пожаловать в ČEZARCam"; body = "Это ваша камера. Откройте меню в правом нижнем углу — там находятся настройки и галерея."; action = null }
         2 -> { title = "Меню камеры"; body = "Нажмите на пункт «Галерея» в раскрывшемся меню."; action = null }
         3 -> { title = "Разделы галереи"; body = "Эти вкладки переключают содержимое: все файлы, AI-версии, оригиналы и видео."; action = "Дальше" }
         4 -> { title = "Ваши снимки"; body = "Нажмите на любую миниатюру, чтобы открыть фото или видео. Долгое нажатие выбирает несколько файлов."; action = "Дальше" }
@@ -183,21 +183,17 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
         6 -> { title = "Элементы камеры"; body = "Сверху отображается статус. Ниже — зум. В нижней части находятся режимы, переключение камеры, фильтры, спуск и AI."; action = "Дальше" }
         else -> { title = "Фокус, зум и яркость"; body = "Коснитесь объекта для фокусировки. Проведите по шкале зума для плавного увеличения. После фокуса свайп вверх/вниз по видоискателю меняет яркость."; action = "Начать съёмку" }
     }
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "card-oil")
-    val phase by transition.animateFloat(
-        initialValue = 0f, targetValue = (2f * Math.PI).toFloat(),
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(5600, easing = androidx.compose.animation.core.LinearEasing)
-        ), label = "card-oil-wave"
-    )
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
-        val left = w * 0.13f
-        val right = w * 0.87f
-        val top = when (step) { 4 -> h * 0.10f; 6 -> h * 0.31f; 7 -> h * 0.12f; else -> h * 0.37f }
-        val bottom = when (step) { 4 -> h * 0.34f; 6 -> h * 0.56f; 7 -> h * 0.38f; else -> h * 0.65f }
-
+        val cardTop = when (step) {
+            4 -> h * 0.10f
+            6 -> h * 0.31f
+            7 -> h * 0.12f
+            else -> h * 0.37f
+        }
+        // Координаты соответствуют расположению элементов на экранах камеры и галереи.
         val highlights = when (step) {
             0 -> listOf(Triple(w * 0.82f, h * 0.78f, w * 0.17f to h * 0.17f))
             2 -> listOf(Triple(w * 0.65f, h * 0.60f, w * 0.30f to h * 0.12f))
@@ -207,76 +203,56 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
                 Triple(w * 0.49f, h * 0.13f, w * 0.27f to h * 0.12f),
                 Triple(w * 0.77f, h * 0.13f, w * 0.19f to h * 0.12f)
             )
-            4 -> listOf(Triple(w * 0.06f, h * 0.34f, w * 0.40f to h * 0.27f), Triple(w * 0.53f, h * 0.34f, w * 0.40f to h * 0.27f))
-            5 -> listOf(Triple(w * 0.02f, h * 0.04f, w * 0.18f to h * 0.14f), Triple(w * 0.03f, h * 0.79f, w * 0.94f to h * 0.16f))
-            6 -> listOf(Triple(w * 0.22f, h * 0.02f, w * 0.56f to h * 0.13f), Triple(w * 0.02f, h * 0.61f, w * 0.96f to h * 0.37f))
-            else -> listOf(Triple(w * 0.18f, h * 0.68f, w * 0.64f to h * 0.12f), Triple(w * 0.05f, h * 0.39f, w * 0.90f to h * 0.25f))
+            4 -> listOf(
+                Triple(w * 0.06f, h * 0.34f, w * 0.40f to h * 0.27f),
+                Triple(w * 0.53f, h * 0.34f, w * 0.40f to h * 0.27f)
+            )
+            5 -> listOf(
+                Triple(w * 0.02f, h * 0.04f, w * 0.18f to h * 0.14f),
+                Triple(w * 0.03f, h * 0.79f, w * 0.94f to h * 0.16f)
+            )
+            6 -> listOf(
+                Triple(w * 0.22f, h * 0.02f, w * 0.56f to h * 0.13f),
+                Triple(w * 0.02f, h * 0.61f, w * 0.96f to h * 0.37f)
+            )
+            else -> listOf(
+                Triple(w * 0.18f, h * 0.68f, w * 0.64f to h * 0.12f),
+                Triple(w * 0.05f, h * 0.39f, w * 0.90f to h * 0.25f)
+            )
         }
 
         Canvas(Modifier.fillMaxSize()) {
             val bounds = androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)
             drawContext.canvas.saveLayer(bounds, androidx.compose.ui.graphics.Paint())
-            drawRect(Color.Black.copy(alpha = 0.34f))
+            drawRect(Color.Black.copy(alpha = 0.30f))
             highlights.forEach { (x, y, dimensions) ->
-                val rect = androidx.compose.ui.geometry.Rect(x, y, x + dimensions.first, y + dimensions.second)
                 drawRoundRect(
-                    Color.Transparent, topLeft = Offset(rect.left, rect.top),
-                    size = androidx.compose.ui.geometry.Size(rect.width, rect.height),
+                    color = Color.Transparent,
+                    topLeft = Offset(x, y),
+                    size = androidx.compose.ui.geometry.Size(dimensions.first, dimensions.second),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(18f),
                     blendMode = androidx.compose.ui.graphics.BlendMode.Clear
                 )
-                drawRoundRect(
-                    Color(0xFFE0B45A).copy(alpha = 0.9f),
-                    topLeft = Offset(rect.left, rect.top),
-                    size = androidx.compose.ui.geometry.Size(rect.width, rect.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(18f),
-                    style = Stroke(width = 2.2f)
-                )
             }
             drawContext.canvas.restore()
-
-            // Oil is attached to the left and right edges of the instruction window only.
-            val oil = Color(0xFF080808)
-            for (side in 0..1) {
-                val edge = if (side == 0) left else right
-                val direction = if (side == 0) -1f else 1f
-                val wave = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(edge, top)
-                    var y = top
-                    while (y <= bottom + 2f) {
-                        val t = (y - top) / (bottom - top).coerceAtLeast(1f)
-                        val wobble = kotlin.math.sin((t * 15f + phase + side).toDouble()).toFloat() * 5f +
-                            kotlin.math.sin((t * 27f - phase).toDouble()).toFloat() * 2.5f
-                        lineTo(edge + direction * (8f + wobble), y)
-                        y += 7f
-                    }
-                    lineTo(edge, bottom)
-                    close()
-                }
-                drawPath(wave, oil)
-                for (i in 0..3) {
-                    val y = top + (bottom - top) * (i + 0.5f) / 4f
-                    val length = 7f + (0.5f + 0.5f * kotlin.math.sin((phase + i * 1.8f + side).toDouble()).toFloat()) * 19f
-                    val x = edge + direction * 7f
-                    drawLine(oil, Offset(x, y), Offset(x, y + length), 4.5f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    drawCircle(oil, 3f, Offset(x, y + length))
-                }
-            }
         }
+
         Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = with(LocalDensity.current) { top.toDp() })
-                .fillMaxWidth(0.74f),
-            color = Color(0xFF030303), contentColor = Color.White,
-            shape = RoundedCornerShape(7.dp), shadowElevation = 18.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF292929))
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(top = with(LocalDensity.current) { cardTop.toDp() })
+                .fillMaxWidth(0.82f),
+            color = Color(0xFF171717),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(18.dp),
+            shadowElevation = 12.dp
         ) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("ČEZAR CAM  /  FIELD GUIDE", color = Color(0xFF8A8A8A), style = MaterialTheme.typography.labelSmall)
+                Text("ČEZAR CAM", color = Color(0xFFAAAAAA), style = MaterialTheme.typography.labelSmall)
                 Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
-                Text(body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD0D0D0))
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE0E0E0))
                 if (action != null) Button(
                     onClick = onNext,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF242424), contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF303030), contentColor = Color.White)
                 ) { Text(action) }
             }
         }
