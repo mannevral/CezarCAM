@@ -233,10 +233,10 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
             val targets = when (step) {
                 0 -> listOf(Offset(w * 0.91f, h * 0.84f))
                 2 -> listOf(Offset(w * 0.78f, h * 0.68f))
-                3 -> listOf(Offset(w * 0.5f, h * 0.19f))
+                3 -> listOf(Offset(w * 0.13f, h * 0.19f), Offset(w * 0.37f, h * 0.19f), Offset(w * 0.63f, h * 0.19f), Offset(w * 0.87f, h * 0.19f))
                 4 -> listOf(Offset(w * 0.27f, h * 0.47f), Offset(w * 0.72f, h * 0.47f))
-                5 -> listOf(Offset(w * 0.5f, h * 0.11f), Offset(w * 0.5f, h * 0.89f))
-                6 -> listOf(Offset(w * 0.5f, h * 0.11f), Offset(w * 0.5f, h * 0.69f), Offset(w * 0.5f, h * 0.91f), Offset(w * 0.9f, h * 0.92f))
+                5 -> listOf(Offset(w * 0.08f, h * 0.11f), Offset(w * 0.2f, h * 0.89f), Offset(w * 0.4f, h * 0.89f), Offset(w * 0.6f, h * 0.89f), Offset(w * 0.8f, h * 0.89f), Offset(w * 0.93f, h * 0.89f))
+                6 -> listOf(Offset(w * 0.5f, h * 0.08f), Offset(w * 0.5f, h * 0.68f), Offset(w * 0.17f, h * 0.92f), Offset(w * 0.34f, h * 0.92f), Offset(w * 0.5f, h * 0.92f), Offset(w * 0.68f, h * 0.92f), Offset(w * 0.84f, h * 0.92f))
                 else -> listOf(Offset(w * 0.5f, h * 0.76f), Offset(w * 0.5f, h * 0.49f))
             }
             targets.forEachIndexed { index, target ->
