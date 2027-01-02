@@ -365,6 +365,19 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
 
     // Обработчики жестов живут дольше одной перерисовки, им нужны свежие значения.
     val pinch by rememberUpdatedState { factor: Float -> zoom(total * factor) }
+    val dragZoom by rememberUpdatedState { amount: Float, width: Int ->
+        val span = kotlin.math.ln(zoomMax / zoomMin)
+        zoom(total * kotlin.math.exp(amount / width * span * 2.2f))
+    }
+    val dragExposure by rememberUpdatedState { amount: Float, height: Int ->
+        val range = lens.evRange
+        if (focus != null && range != null && !manual.manualExposure) {
+            tapEv = true
+            controller.holdFocus()
+            val delta = (-amount / height * (range.upper - range.lower)).roundToInt()
+            manual = manual.copy(ev = (manual.ev + delta).coerceIn(range.lower, range.upper))
+        }
+    }
     val tap by rememberUpdatedState { point: Offset, width: Int, height: Int ->
         zoomOpen = false
         filterOpen = false
@@ -411,15 +424,11 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                 Modifier.aspectRatio(frame.height.toFloat() / frame.width)
                     .clipToBounds()
                     .pointerInput(Unit) { detectTransformGestures { _, _, factor, _ -> if (factor != 1f) pinch(factor) } }
-                    .pointerInput(lens.openId, lens.physicalId, manual.ev, lens.evRange, manual.manualExposure) {
+                    .pointerInput(lens.openId, lens.physicalId, lens.evRange, manual.manualExposure) {
                         detectVerticalDragGestures { change, amount ->
-                            val range = lens.evRange
-                            if (focus != null && range != null && !manual.manualExposure) {
+                            if (focus != null && lens.evRange != null && !manual.manualExposure) {
                                 change.consume()
-                                tapEv = true
-                                controller.holdFocus()
-                                val delta = (-amount / size.height * (range.upper - range.lower)).roundToInt()
-                                manual = manual.copy(ev = (manual.ev + delta).coerceIn(range.lower, range.upper))
+                                dragExposure(amount, size.height)
                             }
                         }
                     }
@@ -525,11 +534,10 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                     } else Box(
                         Modifier.clip(CircleShape)
                             .background(shade)
-                            .pointerInput(zoomMin, zoomMax, total) {
+                            .pointerInput(zoomMin, zoomMax) {
                                 detectHorizontalDragGestures { change, amount ->
                                     change.consume()
-                                    val span = kotlin.math.ln(zoomMax / zoomMin)
-                                    zoom(total * kotlin.math.exp(amount / size.width * span * 2.2f))
+                                    dragZoom(amount, size.width)
                                 }
                             }
                             .clickable { zoomOpen = true }
