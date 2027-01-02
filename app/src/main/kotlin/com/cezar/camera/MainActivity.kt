@@ -167,57 +167,128 @@ private fun App(degrees: () -> Int) {
     }
 }
 
-/** First-run walkthrough: black oil frame, dripping edges and heavy liquid pointer. */
+/** Animated oil guide. Every step has its own screen-space targets. */
 @Composable
 private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
     val title: String
     val body: String
     val action: String?
     when (step) {
-        0 -> { title = "Добро пожаловать в ČEZARCam"; body = "Это ваша камера. Начнём с настроек: здесь можно изменить обработку, цвет и поведение съёмки. Нажмите на каплю-меню внизу экрана."; action = null }
-        2 -> { title = "Меню камеры"; body = "Через каплю можно открыть настройки или перейти к снимкам. Сейчас заглянем в галерею — нажмите на каплю и выберите «Галерея»."; action = null }
-        3 -> { title = "Разделы галереи"; body = "Вверху находятся вкладки: «Все», «AI», «Оригиналы» и «Видео». Они помогают быстро отфильтровать нужные кадры."; action = "Дальше" }
-        4 -> { title = "Ваши снимки"; body = "Здесь отображаются фотографии и видео. Нажмите на кадр, чтобы открыть его. Долгое нажатие включает выбор нескольких файлов."; action = "Дальше" }
-        5 -> { title = "Просмотр и действия"; body = "В открытом снимке можно листать кадры, увеличивать изображение, сравнивать AI-версию с оригиналом, смотреть сведения, делиться или удалять."; action = "К камере" }
-        6 -> { title = "Управление камерой"; body = "Сверху — свет и вспышка. Внизу — режимы фото и видео, переключение передней/основной камеры, фильтры, AI и кнопка съёмки."; action = "Дальше" }
-        else -> { title = "Фокус, зум и яркость"; body = "Коснитесь объекта для фокусировки. Проведите по шкале зума влево или вправо — плавно измените увеличение; щипок тоже работает. После фокусировки проведите по видоискателю вверх или вниз, чтобы изменить яркость."; action = "Начать съёмку" }
+        0 -> { title = "Добро пожаловать в ČEZARCam"; body = "Это ваша камера. Откройте нефтяное меню в правом нижнем углу — там находятся настройки и галерея."; action = null }
+        2 -> { title = "Меню камеры"; body = "Нажмите на пункт «Галерея» в раскрывшемся меню. Стрелка укажет на него."; action = null }
+        3 -> { title = "Разделы галереи"; body = "Эти вкладки переключают содержимое: все файлы, AI-версии, оригиналы и видео."; action = "Дальше" }
+        4 -> { title = "Ваши снимки"; body = "Нажмите на любую миниатюру, чтобы открыть фото или видео. Долгое нажатие выбирает несколько файлов."; action = "Дальше" }
+        5 -> { title = "Просмотр снимка"; body = "Сверху — возврат и дата. Внизу — сравнение, улучшение, сведения, отправка и удаление."; action = "К камере" }
+        6 -> { title = "Элементы камеры"; body = "Сверху отображается статус. Ниже — зум. В нижней части находятся режимы, переключение камеры, фильтры, спуск и AI."; action = "Дальше" }
+        else -> { title = "Фокус, зум и яркость"; body = "Коснитесь объекта для фокусировки. Проведите по шкале зума для плавного увеличения. После фокуса свайп вверх/вниз по видоискателю меняет яркость."; action = "Начать съёмку" }
     }
-    Box(Modifier.fillMaxSize()) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "oil-guide")
+    val phase by transition.animateFloat(
+        initialValue = 0f, targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(5200, easing = androidx.compose.animation.core.LinearEasing)
+        ), label = "oil-wave"
+    )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        val cardLeft = w * 0.13f
+        val cardRight = w * 0.87f
+        val cardTop = h * 0.37f
+        val cardBottom = h * 0.65f
         Canvas(Modifier.fillMaxSize()) {
-            val oil = Color(0xFF050505)
-            val x = size.width * 0.86f
-            val path = androidx.compose.ui.graphics.Path().apply { moveTo(x - 24f, size.height * 0.28f); cubicTo(x - 10f, size.height * 0.45f, x + 8f, size.height * 0.62f, x, size.height * 0.78f) }
-            drawPath(path, oil, style = Stroke(width = 16f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            drawCircle(oil, 16f, Offset(x, size.height * 0.78f))
-            drawLine(oil, Offset(x, size.height * 0.78f), Offset(x - 30f, size.height * 0.75f), 14f)
-            drawLine(oil, Offset(x, size.height * 0.78f), Offset(x + 30f, size.height * 0.75f), 14f)
-            // Several pointers identify the controls discussed on the current screen.
+            val oil = Color(0xFF030303)
+            val dim = Color(0xB8000000)
+            drawRect(dim)
+            // Irregular liquid curtains: the inner contour rolls like a slow oil wave.
+            for (side in 0..1) {
+                val edge = if (side == 0) 0f else size.width
+                val sign = if (side == 0) 1f else -1f
+                val curtain = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(edge, 0f)
+                    var y = 0f
+                    while (y <= size.height + 8f) {
+                        val t = y / size.height
+                        val wave = 22f * kotlin.math.sin(t * 19f + phase + side * 1.7f) +
+                            9f * kotlin.math.sin(t * 37f - phase * 0.7f)
+                        val x = edge + sign * (34f + wave)
+                        lineTo(x, y)
+                        y += 12f
+                    }
+                    lineTo(edge, size.height)
+                    close()
+                }
+                drawPath(curtain, oil)
+                // Hanging streams and rounded drops, their lengths change over time.
+                for (i in 0..5) {
+                    val y = size.height * (i + 0.5f) / 6f
+                    val length = 18f + (0.5f + 0.5f * kotlin.math.sin(phase * 0.8f + i * 1.9f)) * 55f
+                    val x = edge + sign * (32f + 12f * kotlin.math.sin(phase + i))
+                    drawLine(oil, Offset(x, y), Offset(x, y + length), 9f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawCircle(oil, 5f + length * 0.08f, Offset(x, y + length))
+                }
+            }
+
+            // Targets are intentionally different for every guide page.
             val targets = when (step) {
-                3 -> listOf(Offset(size.width * 0.5f, size.height * 0.16f))
-                4 -> listOf(Offset(size.width * 0.28f, size.height * 0.48f), Offset(size.width * 0.72f, size.height * 0.48f), Offset(size.width * 0.5f, size.height * 0.72f))
-                5 -> listOf(Offset(size.width * 0.5f, size.height * 0.12f), Offset(size.width * 0.5f, size.height * 0.88f))
-                6 -> listOf(Offset(size.width * 0.5f, size.height * 0.12f), Offset(size.width * 0.5f, size.height * 0.88f))
-                7 -> listOf(Offset(size.width * 0.5f, size.height * 0.78f), Offset(size.width * 0.82f, size.height * 0.55f))
-                else -> emptyList()
+                0 -> listOf(Offset(w * 0.91f, h * 0.84f))
+                2 -> listOf(Offset(w * 0.78f, h * 0.68f))
+                3 -> listOf(Offset(w * 0.5f, h * 0.19f))
+                4 -> listOf(Offset(w * 0.27f, h * 0.47f), Offset(w * 0.72f, h * 0.47f))
+                5 -> listOf(Offset(w * 0.5f, h * 0.11f), Offset(w * 0.5f, h * 0.89f))
+                6 -> listOf(Offset(w * 0.5f, h * 0.11f), Offset(w * 0.5f, h * 0.69f), Offset(w * 0.5f, h * 0.91f), Offset(w * 0.9f, h * 0.92f))
+                else -> listOf(Offset(w * 0.5f, h * 0.76f), Offset(w * 0.5f, h * 0.49f))
             }
-            targets.forEach { target ->
-                val from = Offset(target.x, (target.y - 72f).coerceAtLeast(24f))
-                drawLine(oil, from, target, 11f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawCircle(oil, 12f, target)
-            }
-            for (edge in listOf(0f, size.width)) {
-                val dir = if (edge == 0f) 1f else -1f
-                val wave = androidx.compose.ui.graphics.Path().apply { moveTo(edge, 0f); cubicTo(edge + dir * 42f, size.height * 0.2f, edge - dir * 15f, size.height * 0.4f, edge + dir * 25f, size.height * 0.6f); cubicTo(edge + dir * 45f, size.height * 0.8f, edge, size.height * 0.9f, edge + dir * 20f, size.height); lineTo(edge, size.height); close() }
-                drawPath(wave, oil)
-                for (i in 0..3) { val y = size.height * (0.18f + i * 0.2f); drawLine(oil, Offset(edge + dir * 20f, y), Offset(edge + dir * 20f, y + 42f), 9f, cap = androidx.compose.ui.graphics.StrokeCap.Round); drawCircle(oil, 6f, Offset(edge + dir * 20f, y + 44f)) }
+            targets.forEachIndexed { index, target ->
+                // The liquid arrow always starts at the nearest edge of the instruction card.
+                val startX = if (target.x >= (cardLeft + cardRight) / 2f) cardRight else cardLeft
+                val startY = (cardTop + cardBottom) / 2f + (index - (targets.size - 1) / 2f) * 22f
+                val start = Offset(startX, startY)
+                val dx = target.x - start.x
+                val dy = target.y - start.y
+                val sway = kotlin.math.sin(phase + index * 1.4f) * 24f
+                val bend = Offset(start.x + dx * 0.48f + sway, start.y + dy * 0.48f - 35f + sway * 0.35f)
+                val end = Offset(target.x, target.y)
+                val arrow = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(start.x, start.y)
+                    cubicTo(start.x + dx * 0.22f, start.y - 28f + sway, bend.x - 18f, bend.y + 32f, bend.x, bend.y)
+                    cubicTo(bend.x + 25f, bend.y - 42f, end.x - dx * 0.16f, end.y + dy * 0.12f, end.x, end.y)
+                }
+                drawPath(arrow, oil, style = Stroke(width = 13f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                // Curled, bulbous arrowhead, like a hooked drop of thick oil.
+                val angle = kotlin.math.atan2(end.y - bend.y, end.x - bend.x)
+                val head = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(end.x, end.y)
+                    cubicTo(
+                        end.x - 28f * kotlin.math.cos(angle - 0.72f), end.y - 28f * kotlin.math.sin(angle - 0.72f),
+                        end.x - 19f * kotlin.math.cos(angle - 1.2f), end.y - 19f * kotlin.math.sin(angle - 1.2f),
+                        end.x - 3f * kotlin.math.cos(angle - 1.2f), end.y - 3f * kotlin.math.sin(angle - 1.2f)
+                    )
+                    cubicTo(
+                        end.x - 19f * kotlin.math.cos(angle + 1.2f), end.y - 19f * kotlin.math.sin(angle + 1.2f),
+                        end.x - 28f * kotlin.math.cos(angle + 0.72f), end.y - 28f * kotlin.math.sin(angle + 0.72f),
+                        end.x, end.y
+                    )
+                    close()
+                }
+                drawPath(head, oil)
+                drawCircle(oil, 7f, start)
             }
         }
-        Surface(Modifier.align(Alignment.Center).padding(horizontal = 42.dp, vertical = 24.dp), color = Color(0xFF050505), contentColor = Color.White, shape = RoundedCornerShape(8.dp), shadowElevation = 22.dp, border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF252525))) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("ČEZAR CAM  /  QUICK GUIDE", color = Color(0xFF999999), style = MaterialTheme.typography.labelSmall)
+        Surface(
+            modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.74f),
+            color = Color(0xFF030303), contentColor = Color.White,
+            shape = RoundedCornerShape(7.dp), shadowElevation = 24.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF292929))
+        ) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("ČEZAR CAM  /  FIELD GUIDE", color = Color(0xFF8A8A8A), style = MaterialTheme.typography.labelSmall)
                 Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD0D0D0))
-                if (action != null) Button(onClick = onNext, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252525), contentColor = Color.White)) { Text(action) }
+                if (action != null) Button(
+                    onClick = onNext,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF242424), contentColor = Color.White)
+                ) { Text(action) }
             }
         }
     }
