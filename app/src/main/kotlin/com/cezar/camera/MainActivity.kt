@@ -128,7 +128,7 @@ private fun App(degrees: () -> Int) {
     val prefs = remember { context.getSharedPreferences("cezarcam_first_run", android.content.Context.MODE_PRIVATE) }
     var screen by remember { mutableStateOf("camera") }
     val savedTourStep = remember { prefs.getInt("tour_step", 0) }
-    val resumedTourStep = when (savedTourStep) { 1 -> 2; 3 -> 4; else -> savedTourStep }
+    val resumedTourStep = if (savedTourStep == 1) 2 else savedTourStep
     var tourStep by remember { mutableIntStateOf(resumedTourStep) }
     LaunchedEffect(Unit) {
         if (resumedTourStep != savedTourStep) prefs.edit().putInt("tour_step", resumedTourStep).apply()
@@ -191,6 +191,20 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
             drawCircle(oil, 16f, Offset(x, size.height * 0.78f))
             drawLine(oil, Offset(x, size.height * 0.78f), Offset(x - 30f, size.height * 0.75f), 14f)
             drawLine(oil, Offset(x, size.height * 0.78f), Offset(x + 30f, size.height * 0.75f), 14f)
+            // Several pointers identify the controls discussed on the current screen.
+            val targets = when (step) {
+                3 -> listOf(Offset(size.width * 0.5f, size.height * 0.16f))
+                4 -> listOf(Offset(size.width * 0.28f, size.height * 0.48f), Offset(size.width * 0.72f, size.height * 0.48f), Offset(size.width * 0.5f, size.height * 0.72f))
+                5 -> listOf(Offset(size.width * 0.5f, size.height * 0.12f), Offset(size.width * 0.5f, size.height * 0.88f))
+                6 -> listOf(Offset(size.width * 0.5f, size.height * 0.12f), Offset(size.width * 0.5f, size.height * 0.88f))
+                7 -> listOf(Offset(size.width * 0.5f, size.height * 0.78f), Offset(size.width * 0.82f, size.height * 0.55f))
+                else -> emptyList()
+            }
+            targets.forEach { target ->
+                val from = Offset(target.x, (target.y - 72f).coerceAtLeast(24f))
+                drawLine(oil, from, target, 11f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(oil, 12f, target)
+            }
             for (edge in listOf(0f, size.width)) {
                 val dir = if (edge == 0f) 1f else -1f
                 val wave = androidx.compose.ui.graphics.Path().apply { moveTo(edge, 0f); cubicTo(edge + dir * 42f, size.height * 0.2f, edge - dir * 15f, size.height * 0.4f, edge + dir * 25f, size.height * 0.6f); cubicTo(edge + dir * 45f, size.height * 0.8f, edge, size.height * 0.9f, edge + dir * 20f, size.height); lineTo(edge, size.height); close() }
