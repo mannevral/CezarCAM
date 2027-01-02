@@ -127,7 +127,12 @@ private fun App(degrees: () -> Int) {
     val processor = (context as CezarApp).processor
     val prefs = remember { context.getSharedPreferences("cezarcam_first_run", android.content.Context.MODE_PRIVATE) }
     var screen by remember { mutableStateOf("camera") }
-    var tourStep by remember { mutableIntStateOf(prefs.getInt("tour_step", 0)) }
+    val savedTourStep = remember { prefs.getInt("tour_step", 0) }
+    val resumedTourStep = when (savedTourStep) { 1 -> 2; 3 -> 4; else -> savedTourStep }
+    var tourStep by remember { mutableIntStateOf(resumedTourStep) }
+    LaunchedEffect(Unit) {
+        if (resumedTourStep != savedTourStep) prefs.edit().putInt("tour_step", resumedTourStep).apply()
+    }
     fun setTour(step: Int) {
         tourStep = step
         prefs.edit().putInt("tour_step", step).apply()
