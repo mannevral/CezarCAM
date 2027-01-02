@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -209,8 +210,8 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
                     var y = 0f
                     while (y <= size.height + 8f) {
                         val t = y / size.height
-                        val wave = 22f * kotlin.math.sin(t * 19f + phase + side * 1.7f) +
-                            9f * kotlin.math.sin(t * 37f - phase * 0.7f)
+                        val wave = 22f * kotlin.math.sin((t * 19f + phase + side * 1.7f).toDouble()).toFloat() +
+                            9f * kotlin.math.sin((t * 37f - phase * 0.7f).toDouble()).toFloat()
                         val x = edge + sign * (34f + wave)
                         lineTo(x, y)
                         y += 12f
@@ -222,8 +223,8 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
                 // Hanging streams and rounded drops, their lengths change over time.
                 for (i in 0..5) {
                     val y = size.height * (i + 0.5f) / 6f
-                    val length = 18f + (0.5f + 0.5f * kotlin.math.sin(phase * 0.8f + i * 1.9f)) * 55f
-                    val x = edge + sign * (32f + 12f * kotlin.math.sin(phase + i))
+                    val length = 18f + (0.5f + 0.5f * kotlin.math.sin((phase * 0.8f + i * 1.9f).toDouble()).toFloat()) * 55f
+                    val x = edge + sign * (32f + 12f * kotlin.math.sin((phase + i).toDouble()).toFloat())
                     drawLine(oil, Offset(x, y), Offset(x, y + length), 9f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                     drawCircle(oil, 5f + length * 0.08f, Offset(x, y + length))
                 }
@@ -247,7 +248,7 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
                 val start = Offset(startX, startY)
                 val dx = target.x - start.x
                 val dy = target.y - start.y
-                val sway = kotlin.math.sin(phase + index * 1.4f) * 24f
+                val sway = kotlin.math.sin((phase + index * 1.4f).toDouble()).toFloat() * 24f
                 val bend = Offset(start.x + dx * 0.48f + sway, start.y + dy * 0.48f - 35f + sway * 0.35f)
                 val end = Offset(target.x, target.y)
                 val arrow = androidx.compose.ui.graphics.Path().apply {
