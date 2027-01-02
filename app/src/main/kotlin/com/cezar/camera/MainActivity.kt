@@ -145,7 +145,7 @@ private fun App(degrees: () -> Int) {
             }
             "gallery" -> GalleryScreen(processor) {
                 screen = "camera"
-                if (tourStep == 3) setTour(4)
+                if (tourStep in 3..5) setTour(6)
             }
             else -> CameraScreen(degrees, settings, processor) { destination ->
                 if (destination == "settings" && tourStep == 0) setTour(1)
@@ -153,76 +153,57 @@ private fun App(degrees: () -> Int) {
                 screen = destination
             }
         }
-        if (screen == "camera" && tourStep in 0..2 || screen == "gallery" && tourStep == 3 || screen == "camera" && tourStep in 4..5) {
-            InkTourOverlay(tourStep, onNext = { setTour(if (tourStep == 4) 5 else 6) })
-        }
+        val showTour = (screen == "camera" && tourStep in 0..2) ||
+            (screen == "gallery" && tourStep in 3..5) ||
+            (screen == "camera" && tourStep in 6..7)
+        if (showTour) InkTourOverlay(tourStep, onNext = {
+            when (tourStep) {
+                3, 4 -> setTour(tourStep + 1)
+                5 -> setTour(6)
+                6 -> setTour(7)
+                else -> setTour(8)
+            }
+        })
     }
 }
 
-/** First-run guide in the camera's existing oil-stained, vintage workshop visual language. */
+/** First-run walkthrough: black oil frame, dripping edges and heavy liquid pointer. */
 @Composable
 private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
     val title: String
     val body: String
-    val action: String?
+    val action: String
     when (step) {
-        0 -> {
-            title = "Добро пожаловать в ČEZARCam"
-            body = "Рады видеть вас в нашей фотолаборатории. Прежде чем отправиться снимать, давайте подготовим камеру под ваш вкус. Начнём с настроек — там выбираются характер снимка и способ его обработки. Нажмите на каплю-меню внизу экрана."
-            action = null
-        }
-        2 -> {
-            title = "Ваша фотолаборатория"
-            body = "Здесь живут все ваши кадры — оригиналы, снимки после AI-обработки и видео. Откройте галерею, чтобы посмотреть результат, развернуть фотографию, поделиться ею или разобрать серию снимков."
-            action = null
-        }
-        3 -> {
-            title = "Галерея ČEZARCam"
-            body = "Переключайтесь между коллекциями сверху, открывайте снимок для просмотра и используйте действия для отправки или удаления. Ваши фотографии и видео сохраняются в папке DCIM/CEZAR."
-            action = "Понятно"
-        }
-        4 -> {
-            title = "Камера под рукой"
-            body = "Несколько подсказок перед первым кадром: переключайте фронтальную и основную камеры кнопкой ⟲, управляйте светом и вспышкой сверху, выбирайте режим съёмки под затею, а зум меняйте жестом по шкале увеличения или щипком прямо на видоискателе. Коснитесь объекта для фокусировки, затем проведите вверх или вниз по предпросмотру, чтобы настроить экспозицию."
-            action = "Дальше"
-        }
-        else -> {
-            title = "Пусть каждый кадр будет историей"
-            body = "Экскурсия окончена. Экспериментируйте со стилями, находите свой свет и не бойтесь пробовать новое. Желаем приятной съёмки, удачных ракурсов и кадров, к которым захочется возвращаться. ČEZARCam — ваша маленькая фотолаборатория."
-            action = "Начать съёмку"
-        }
+        0 -> { title = "Добро пожаловать в ČEZARCam"; body = "Это ваша камера. Начнём с настроек: здесь можно изменить обработку, цвет и поведение съёмки. Нажмите на каплю-меню внизу экрана."; action = "Понятно" }
+        2 -> { title = "Меню камеры"; body = "Через каплю можно открыть настройки или перейти к снимкам. Сейчас заглянем в галерею — нажмите на каплю и выберите «Галерея»."; action = "Дальше" }
+        3 -> { title = "Разделы галереи"; body = "Вверху находятся вкладки: «Все», «AI», «Оригиналы» и «Видео». Они помогают быстро отфильтровать нужные кадры."; action = "Дальше" }
+        4 -> { title = "Ваши снимки"; body = "Здесь отображаются фотографии и видео. Нажмите на кадр, чтобы открыть его. Долгое нажатие включает выбор нескольких файлов."; action = "Дальше" }
+        5 -> { title = "Просмотр и действия"; body = "В открытом снимке можно листать кадры, увеличивать изображение, сравнивать AI-версию с оригиналом, смотреть сведения, делиться или удалять."; action = "К камере" }
+        6 -> { title = "Управление камерой"; body = "Сверху — свет и вспышка. Внизу — режимы фото и видео, переключение передней/основной камеры, фильтры, AI и кнопка съёмки."; action = "Дальше" }
+        else -> { title = "Фокус, зум и яркость"; body = "Коснитесь объекта для фокусировки. Проведите по шкале зума влево или вправо — плавно измените увеличение; щипок тоже работает. После фокусировки проведите по видоискателю вверх или вниз, чтобы изменить яркость."; action = "Начать съёмку" }
     }
     Box(Modifier.fillMaxSize()) {
-        // Hand-drawn brass/ink arrow: deliberately decorative and non-interactive.
-        if (step == 0 || step == 2) {
-            Canvas(Modifier.fillMaxSize()) {
-                val x = size.width * 0.88f
-                val y1 = size.height * 0.30f
-                val y2 = size.height * 0.82f
-                drawLine(Color(0xFFD0A45B), Offset(x - 34f, y1), Offset(x, y2), 5f)
-                drawLine(Color(0xFFD0A45B), Offset(x, y2), Offset(x - 25f, y2 - 19f), 5f)
-                drawLine(Color(0xFFD0A45B), Offset(x, y2), Offset(x + 21f, y2 - 23f), 5f)
-                drawCircle(Color(0xFF171411), 8f, Offset(x - 34f, y1))
+        Canvas(Modifier.fillMaxSize()) {
+            val oil = Color(0xFF050505)
+            val x = size.width * 0.86f
+            val path = androidx.compose.ui.graphics.Path().apply { moveTo(x - 24f, size.height * 0.28f); cubicTo(x - 10f, size.height * 0.45f, x + 8f, size.height * 0.62f, x, size.height * 0.78f) }
+            drawPath(path, oil, style = Stroke(width = 16f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            drawCircle(oil, 16f, Offset(x, size.height * 0.78f))
+            drawLine(oil, Offset(x, size.height * 0.78f), Offset(x - 30f, size.height * 0.75f), 14f)
+            drawLine(oil, Offset(x, size.height * 0.78f), Offset(x + 30f, size.height * 0.75f), 14f)
+            for (edge in listOf(0f, size.width)) {
+                val dir = if (edge == 0f) 1f else -1f
+                val wave = androidx.compose.ui.graphics.Path().apply { moveTo(edge, 0f); cubicTo(edge + dir * 42f, size.height * 0.2f, edge - dir * 15f, size.height * 0.4f, edge + dir * 25f, size.height * 0.6f); cubicTo(edge + dir * 45f, size.height * 0.8f, edge, size.height * 0.9f, edge + dir * 20f, size.height); lineTo(edge, size.height); close() }
+                drawPath(wave, oil)
+                for (i in 0..3) { val y = size.height * (0.18f + i * 0.2f); drawLine(oil, Offset(edge + dir * 20f, y), Offset(edge + dir * 20f, y + 42f), 9f, cap = androidx.compose.ui.graphics.StrokeCap.Round); drawCircle(oil, 6f, Offset(edge + dir * 20f, y + 44f)) }
             }
         }
-        Surface(
-            modifier = Modifier.align(if (step == 0 || step == 2) Alignment.TopCenter else Alignment.Center)
-                .padding(horizontal = 18.dp, vertical = 24.dp),
-            color = Color(0xFF211D18),
-            contentColor = Color(0xFFE9D8B5),
-            shape = RoundedCornerShape(18.dp),
-            shadowElevation = 18.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF9A7544)),
-        ) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("ČEZAR CAM  •  FIELD GUIDE", color = Color(0xFFC49A5A), style = MaterialTheme.typography.labelSmall)
-                Text(title, style = MaterialTheme.typography.titleLarge, color = Color(0xFFF0DFC0))
-                Text(body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD0C1A5))
-                if (action != null) {
-                    Button(onClick = onNext, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8A6538), contentColor = Color(0xFFFFE9C4))) {
-                        Text(action)
-                    }
-                }
+        Surface(Modifier.align(Alignment.Center).padding(horizontal = 42.dp, vertical = 24.dp), color = Color(0xFF050505), contentColor = Color.White, shape = RoundedCornerShape(8.dp), shadowElevation = 22.dp, border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF252525))) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("ČEZAR CAM  /  QUICK GUIDE", color = Color(0xFF999999), style = MaterialTheme.typography.labelSmall)
+                Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD0D0D0))
+                Button(onClick = onNext, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252525), contentColor = Color.White)) { Text(action) }
             }
         }
     }
@@ -372,7 +353,7 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
     val pinch by rememberUpdatedState { factor: Float -> zoom(total * factor) }
     val dragZoom by rememberUpdatedState { amount: Float, width: Int ->
         val span = kotlin.math.ln(zoomMax / zoomMin)
-        zoom(total * kotlin.math.exp(amount / width * span * 2.2f))
+        zoom(total * kotlin.math.exp(amount / width * span * 0.22f))
     }
     val dragExposure by rememberUpdatedState { amount: Float, height: Int ->
         val range = lens.evRange
