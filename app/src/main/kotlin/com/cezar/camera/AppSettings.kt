@@ -79,6 +79,22 @@ class AppSettings(context: Context) {
     var filter: Filter
         get() = read { enumOf("filter", Filter.NONE) }
         set(v) = write { putString("filter", v.name) }
+    var brand: Brand
+        get() = read { enumOf("brand", Brand.CEZAR) }
+        set(v) = write { putString("brand", v.name) }
+    var cloudKey: String
+        get() = read { prefs.getString("cloudKey", "")!! }
+        set(v) = write { putString("cloudKey", v) }
+    var cloudModel: String
+        get() = read { prefs.getString("cloudModel", Gemini.models.first().first)!! }
+        set(v) = write { putString("cloudModel", v) }
+    var cloudSize: String
+        get() = read { prefs.getString("cloudSize", "2K")!! }
+        set(v) = write { putString("cloudSize", v) }
+    /** Снимать три кадра и оставлять самый резкий. */
+    var bestShot: Boolean
+        get() = flag("bestShot", true)
+        set(v) = write { putBoolean("bestShot", v) }
     var clarity: Float
         get() = number("clarity", 0.4f)
         set(v) = write { putFloat("clarity", v) }

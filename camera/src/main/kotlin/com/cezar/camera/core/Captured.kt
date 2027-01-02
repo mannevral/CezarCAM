@@ -5,7 +5,7 @@ import android.net.Uri
 enum class CaptureMode(val title: String) { PHOTO("Фото"), HDR("HDR"), NIGHT("Ночь"), PORTRAIT("Портрет"), VIDEO("Видео") }
 
 data class VideoOption(val width: Int, val height: Int, val fps: Int) {
-    val title get() = "${height}p$fps"
+    val title get() = if (width >= 7680) "8K$fps" else "${height}p$fps"
 }
 
 /** [jpegs][0] — эталонный кадр, уже сохранённый как [original]; [ratios] — экспозиция относительно него. */

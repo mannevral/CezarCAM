@@ -12,15 +12,18 @@ object Sharpen {
      * Возвращает строки [from] until [from] + [count].
      */
     fun apply(src: IntArray, width: Int, rows: Int, from: Int, count: Int, amount: Float): IntArray {
-        val y = IntArray(src.size) { luma(src[it]) }
+        val y = IntArray(src.size)
         val across = IntArray(src.size)
-        for (j in 0 until rows) for (i in 0 until width) {
+        Parallel.rows(rows) { first, last ->
+            for (k in first * width until last * width) y[k] = luma(src[k])
+        }
+        Parallel.rows(rows) { first, last -> for (j in first until last) for (i in 0 until width) {
             var s = 0
             for (k in -2..2) s += kernel[k + 2] * y[j * width + (i + k).coerceIn(0, width - 1)]
             across[j * width + i] = s
-        }
+        } }
         val out = IntArray(width * count)
-        for (j in 0 until count) for (i in 0 until width) {
+        Parallel.rows(count) { first, last -> for (j in first until last) for (i in 0 until width) {
             val row = from + j
             var s = 0
             for (k in -2..2) s += kernel[k + 2] * across[(row + k).coerceIn(0, rows - 1) * width + i]
@@ -33,7 +36,7 @@ object Sharpen {
                 ((c shr 8) and 255) + add,
                 (c and 255) + add,
             )
-        }
+        } }
         return out
     }
 }

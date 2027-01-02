@@ -54,6 +54,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.cezar.camera.ink.inkHeader
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -222,6 +229,26 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
     var focused by remember { mutableStateOf<Boolean?>(null) }
     controller.onFocus = { ok -> if (ok == null) focus = null else focused = ok }
 
+    // Крупная степень приближения, пока она меняется.
+    var zoomShown by remember { mutableStateOf(false) }
+    var lastZoom by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(total) {
+        if (total != lastZoom) {
+            lastZoom = total
+            zoomShown = true
+            delay(1200)
+            zoomShown = false
+        }
+    }
+    // Яркость, заданная у точки фокуса, действует, пока жива сама точка.
+    var tapEv by remember(lens.openId, lens.physicalId) { mutableStateOf(false) }
+    LaunchedEffect(focus) {
+        if (focus == null && tapEv) {
+            tapEv = false
+            manual = manual.copy(ev = 0)
+        }
+    }
+
     var statusVisible by remember { mutableStateOf(true) }
     LaunchedEffect(status) {
         statusVisible = true
@@ -255,6 +282,10 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
         filterOpen = false
         focus = point
         focused = null
+        if (tapEv) {
+            tapEv = false
+            manual = manual.copy(ev = 0)
+        }
         if (manual.focusDiopters != null) manual = manual.copy(focusDiopters = null)
         controller.focusAt(0.5f + (point.x / width - 0.5f) / digital, 0.5f + (point.y / height - 0.5f) / digital)
     }
@@ -262,6 +293,30 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
     val shade = Color.Black.copy(alpha = 0.5f)
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().inkHeader(underStatusBar = true)
+                .horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (lens.hasFlash) Chip("Свет", shot.torch) { manual = manual.copy(torch = !manual.torch) }
+            Chip(if (timer == 0) "Таймер" else "$timer с", timer != 0) { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 } }
+            Chip("Сетка", settings.grid) { settings.grid = !settings.grid }
+            Chip("PRO", pro) { pro = !pro }
+            Box {
+                Chip(if (useTele) "Телевик" else moduleName(base), false, enabled = !recording) { lensMenu = true }
+                DropdownMenu(lensMenu, onDismissRequest = { lensMenu = false }) {
+                    lenses.forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text((if (item.sameAs(base)) "✓ " else "") + item.label) },
+                            onClick = {
+                                lensMenu = false
+                                base = item
+                            },
+                        )
+                    }
+                }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // Видоискатель повторяет пропорции кадра: видно ровно то, что будет на снимке.
             Box(
@@ -303,31 +358,23 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                         drawCircle(color, 34.dp.toPx(), point, style = Stroke(2.dp.toPx()))
                         drawCircle(color, 3.dp.toPx(), point)
                     }
-                }
-            }
-            if (countdown > 0) Text("$countdown", style = MaterialTheme.typography.displayLarge, color = Color.White)
-
-            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (lens.hasFlash) Chip("Свет", shot.torch) { manual = manual.copy(torch = !manual.torch) }
-                    Chip(if (timer == 0) "Таймер" else "$timer с", timer != 0) { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 } }
-                    Chip("Сетка", settings.grid) { settings.grid = !settings.grid }
-                    Chip("PRO", pro) { pro = !pro }
-                    Box {
-                        Chip(if (useTele) "Телевик" else moduleName(base), false, enabled = !recording) { lensMenu = true }
-                        DropdownMenu(lensMenu, onDismissRequest = { lensMenu = false }) {
-                            lenses.forEach { item ->
-                                DropdownMenuItem(
-                                    text = { Text((if (item.sameAs(base)) "✓ " else "") + item.label) },
-                                    onClick = {
-                                        lensMenu = false
-                                        base = item
-                                    },
-                                )
-                            }
+                    val range = lens.evRange
+                    if (range != null && !manual.manualExposure) {
+                        Brightness(point, manual.ev, range.lower, range.upper, lens.evStep) { value ->
+                            tapEv = true
+                            controller.holdFocus()
+                            manual = manual.copy(ev = value)
                         }
                     }
                 }
+            }
+            if (zoomShown) Text(
+                "%.1f×".format(total), Modifier.background(shade, CircleShape).padding(horizontal = 22.dp, vertical = 10.dp),
+                color = Color.White, style = MaterialTheme.typography.headlineMedium,
+            )
+            if (countdown > 0) Text("$countdown", style = MaterialTheme.typography.displayLarge, color = Color.White)
+
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (statusVisible) Text(
                     status, Modifier.padding(top = 4.dp).background(shade, CircleShape).padding(horizontal = 10.dp, vertical = 2.dp),
                     color = Color.White, style = MaterialTheme.typography.labelSmall,
@@ -346,6 +393,11 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
 
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (pro) ProPanel(lens, shot) { manual = it }
+                if (filterOpen) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+                    Brand.entries.forEach { item ->
+                        Pill(item.title, settings.brand == item, Modifier.padding(end = 6.dp)) { settings.choose(item) }
+                    }
+                }
                 if (filterOpen) Row(Modifier.horizontalScroll(rememberScrollState())) {
                     Filter.entries.forEach { item ->
                         Pill(item.title, settings.filter == item, Modifier.padding(end = 6.dp)) { settings.filter = item }
@@ -415,7 +467,7 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                         }
                         countdown = 0
                         val frames = if (mode == CaptureMode.NIGHT) recipeFor(settings.profile, settings.custom).burstFrames else 1
-                        controller.capture(degrees(), mode, frames)
+                        controller.capture(degrees(), mode, frames, settings.bestShot)
                     }
                 }
                 Pill("AI", settings.aiEnabled, Modifier.align(Alignment.CenterEnd).padding(end = 84.dp)) {
@@ -435,6 +487,51 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
             onSelect = open,
         )
     }
+    }
+}
+
+/** Ползунок яркости рядом с точкой фокуса: тянуть вверх или вниз. */
+@Composable
+private fun Brightness(point: Offset, value: Int, lower: Int, upper: Int, step: Float, onChange: (Int) -> Unit) {
+    val density = LocalDensity.current
+    val width = 48.dp
+    val height = 170.dp
+    val current by rememberUpdatedState(value)
+    val change by rememberUpdatedState(onChange)
+    var view by remember { mutableStateOf(IntSize.Zero) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    Box(Modifier.fillMaxSize().onSizeChanged { view = it }) {
+        val place = with(density) {
+            // Справа от кольца, а у правого края — слева.
+            val right = point.x + 46.dp.toPx()
+            val x = if (right + width.toPx() > view.width) point.x - 46.dp.toPx() - width.toPx() else right
+            val y = (point.y - height.toPx() / 2).coerceIn(0f, maxOf(0f, view.height - height.toPx()))
+            IntOffset(x.toInt(), y.toInt())
+        }
+        Column(
+            Modifier.offset { place }.size(width, height)
+                .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                // Касание по ползунку не должно переносить фокус.
+                .pointerInput(Unit) { detectTapGestures { } }
+                .pointerInput(lower, upper) {
+                    detectVerticalDragGestures(onDragStart = { drag = current.toFloat() }) { pointer, amount ->
+                        pointer.consume()
+                        drag = (drag - amount / size.height * (upper - lower)).coerceIn(lower.toFloat(), upper.toFloat())
+                        change(drag.roundToInt())
+                    }
+                }
+                .padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("☀", color = Color(0xFFFFD54F))
+            Canvas(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
+                val x = size.width / 2
+                drawLine(Color.White.copy(alpha = 0.5f), Offset(x, 0f), Offset(x, size.height), 3f)
+                val at = size.height * (upper - value) / (upper - lower).toFloat()
+                drawCircle(Color(0xFFFFD54F), 9.dp.toPx(), Offset(x, at))
+            }
+            Text("%+.1f".format(value * step), color = Color.White, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 

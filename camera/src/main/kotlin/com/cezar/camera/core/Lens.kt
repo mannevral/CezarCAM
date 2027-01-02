@@ -121,7 +121,7 @@ data class Lens(
     val videoOptions: List<VideoOption> = run {
         val sizes = map.getOutputSizes(android.media.MediaRecorder::class.java).orEmpty()
         val ranges = chars[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
-        listOf(3840 to 2160, 1920 to 1080, 1280 to 720).flatMap { (w, h) ->
+        listOf(7680 to 4320, 3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720).flatMap { (w, h) ->
             val size = sizes.firstOrNull { it.width == w && it.height == h } ?: return@flatMap emptyList()
             val duration = map.getOutputMinFrameDuration(android.media.MediaRecorder::class.java, size)
             listOf(30, 60).filter { fps ->

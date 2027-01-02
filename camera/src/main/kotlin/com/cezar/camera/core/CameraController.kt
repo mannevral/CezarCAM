@@ -69,6 +69,7 @@ class CameraController(
         val mode: CaptureMode,
         val count: Int,
         val digital: Float,
+        val pickSharpest: Boolean,
     ) {
         val name = "CEZAR_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         /** JPEG и метаданные сопоставляются по времени сенсора. */
@@ -289,6 +290,11 @@ class CameraController(
             if (l.chars[key]?.contains(value) == true) set(target, value)
         }
         best(
+            CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES,
+            CaptureRequest.EDGE_MODE,
+            CameraMetadata.EDGE_MODE_HIGH_QUALITY,
+        )
+        best(
             CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES,
             CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
             CameraMetadata.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY,
@@ -350,14 +356,7 @@ class CameraController(
         }
         focusPoint = x to y
         focusReported = false
-        val serial = ++focusSerial
-        handler.postDelayed({
-            if (serial == focusSerial && shot == null) {
-                focusPoint = null
-                applyPreview()
-                mainHandler.post { onFocus(null) }
-            }
-        }, 6000)
+        scheduleFocusRelease()
         try {
             val trigger = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
@@ -372,6 +371,20 @@ class CameraController(
         } catch (e: Exception) {
             status("Фокус: ${e.message}")
         }
+    }
+
+    /** Пока пользователь меняет яркость, точка фокуса не отпускается. */
+    fun holdFocus() = handler.post { if (focusPoint != null) scheduleFocusRelease() }
+
+    private fun scheduleFocusRelease() {
+        val serial = ++focusSerial
+        handler.postDelayed({
+            if (serial == focusSerial && shot == null) {
+                focusPoint = null
+                applyPreview()
+                mainHandler.post { onFocus(null) }
+            }
+        }, 6000)
     }
 
     private fun meteringRect(l: Lens, x: Float, y: Float): MeteringRectangle? {
@@ -483,7 +496,7 @@ class CameraController(
     }
 
     /** [deviceDegrees]: поворот телефона по часовой стрелке, кратный 90. */
-    fun capture(deviceDegrees: Int, mode: CaptureMode, frames: Int) = handler.post {
+    fun capture(deviceDegrees: Int, mode: CaptureMode, frames: Int, bestShot: Boolean = false) = handler.post {
         val camera = device ?: return@post
         val activeSession = session ?: return@post
         val l = lens ?: return@post
@@ -501,10 +514,14 @@ class CameraController(
         val factors: List<Float> = when {
             mode == CaptureMode.HDR && canBracket -> listOf(1f, 0.25f, 4f)
             mode == CaptureMode.HDR -> List(3) { 1f }
+            // Три кадра на выбор; с RAW и длинной ручной выдержкой снимаем один.
+            mode == CaptureMode.PHOTO && bestShot && !settings.saveRaw &&
+                (settings.exposureNs ?: 0L) < 100_000_000L -> List(3) { 1f }
             else -> List(frames.coerceIn(1, 8)) { 1f }
         }
+        val pickSharpest = mode == CaptureMode.PHOTO && factors.size > 1
         val wantRaw = settings.saveRaw && rawReader != null && factors.size == 1
-        val current = Shot(wantRaw, orientation, mode, factors.size, settings.digital)
+        val current = Shot(wantRaw, orientation, mode, factors.size, settings.digital, pickSharpest)
         shot = current
         status(if (factors.size > 1) "Держите телефон неподвижно · ${factors.size} кадров" else "Съёмка…")
         try {
@@ -581,11 +598,15 @@ class CameraController(
         val result = results[0]
         fun exposureOf(r: CaptureResult) =
             (r[CaptureResult.SENSOR_EXPOSURE_TIME] ?: 1L).toDouble() * (r[CaptureResult.SENSOR_SENSITIVITY] ?: 100)
-        val ratios = results.map { (exposureOf(it) / exposureOf(result)).toFloat() }
+        var ratios = results.map { (exposureOf(it) / exposureOf(result)).toFloat() }
         val rawImage = current.raw
         try {
             ioExecutor.execute {
                 try {
+                    if (current.pickSharpest) {
+                        jpegs = listOf(jpegs.maxBy { sharpness(it) })
+                        ratios = listOf(1f)
+                    }
                     if (current.digital > 1.01f) jpegs = jpegs.map { cropCenter(it, current.digital) }
                     val uri = store.save("${current.name}.jpg", "image/jpeg") { it.write(jpegs[0]) }
                     var info = describe(result)
@@ -607,6 +628,7 @@ class CameraController(
                             }
                         }
                     }
+                    if (current.pickSharpest) info += " · лучший из ${current.count}"
                     if (jpegs.size > 1) info += " · кадров: ${jpegs.size}"
                     saved(uri, info)
                     mainHandler.post { onCaptured(Captured(current.name, uri, jpegs, ratios, current.mode, current.digital)) }
@@ -619,6 +641,25 @@ class CameraController(
             rawImage?.close()
             status("Не удалось запустить сохранение: ${e.message}")
         }
+    }
+
+    /** Средняя сила перепадов яркости в центре уменьшенной копии: у смазанного кадра она меньше. */
+    private fun sharpness(jpeg: ByteArray): Double {
+        val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+        val image = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options) ?: return 0.0
+        val w = image.width
+        val h = image.height
+        val pixels = IntArray(w * h)
+        image.getPixels(pixels, 0, w, 0, 0, w, h)
+        image.recycle()
+        fun green(i: Int) = (pixels[i] shr 8) and 255
+        var sum = 0.0
+        for (y in h / 6 until h * 5 / 6) for (x in w / 6 until w * 5 / 6) {
+            val i = y * w + x
+            val edge = 4 * green(i) - green(i - 1) - green(i + 1) - green(i - w) - green(i + w)
+            sum += edge.toDouble() * edge
+        }
+        return sum
     }
 
     /** Вырезает центр кадра и сохраняет поворот и параметры съёмки. */

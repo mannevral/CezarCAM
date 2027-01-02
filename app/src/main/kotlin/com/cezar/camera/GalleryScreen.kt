@@ -28,6 +28,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -172,10 +182,11 @@ fun GalleryScreen(processor: Processor, onBack: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 Text("${items.size}", Modifier.padding(end = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                TextButton(onClick = { selected = emptySet() }) { Text("✕ ${selected.size}") }
+                Action(Icons.Filled.Close, "Отменить выбор") { selected = emptySet() }
+                Text("${selected.size}", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { share(context, all.filter { it.uri in selected }) }) { Text("Поделиться") }
-                TextButton(onClick = { confirm = true }) { Text("Удалить") }
+                Action(Icons.Filled.Share, "Поделиться") { share(context, all.filter { it.uri in selected }) }
+                Action(Icons.Filled.Delete, "Удалить") { confirm = true }
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -252,6 +263,16 @@ private fun Confirm(question: String, dismiss: () -> Unit, yes: () -> Unit) {
     )
 }
 
+@Composable
+private fun Action(icon: ImageVector, label: String, tint: Color = MaterialTheme.colorScheme.primary, onClick: () -> Unit) {
+    IconButton(onClick = onClick) { Icon(icon, label, tint = tint) }
+}
+
+/** Две половины кадра: левая пустая, правая залитая. */
+private val CompareIcon = ImageVector.Builder("compare", 24.dp, 24.dp, 24f, 24f)
+    .addPath(PathParser().parsePathString("M3,4h8v2H5v12h6v2H3z M13,4h8v16h-8z M11,1h2v22h-2z").toNodes(), fill = SolidColor(Color.Black))
+    .build()
+
 /** Просмотр на весь экран: листание, щипок, двойное касание, сравнение с оригиналом. */
 @Composable
 private fun Viewer(
@@ -304,7 +325,7 @@ private fun Viewer(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = close) { Text("‹ Назад") }
+                Action(Icons.Filled.ArrowBack, "Назад", Color.White, close)
                 Text(
                     (if (item.isAi) "AI · " else "") +
                         SimpleDateFormat("d MMM, HH:mm", Locale("ru")).format(Date(item.added * 1000)),
@@ -322,13 +343,14 @@ private fun Viewer(
                     color = Color.White, style = MaterialTheme.typography.labelSmall,
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    if (item.isAi && original != null) TextButton(onClick = { compare = !compare }) {
-                        Text(if (compare) "Сравнение ✓" else "Сравнить")
+                    val accent = MaterialTheme.colorScheme.primary
+                    if (item.isAi && original != null) {
+                        Action(CompareIcon, "Сравнить с оригиналом", if (compare) Color.Green else accent) { compare = !compare }
                     }
-                    if (!item.video && original != null) TextButton(onClick = { enhance = true }) { Text("Улучшить") }
-                    TextButton(onClick = { info = true }) { Text("Инфо") }
-                    TextButton(onClick = { share(context, listOf(item)) }) { Text("Отправить") }
-                    TextButton(onClick = { confirm = true }) { Text("Удалить") }
+                    if (!item.video && original != null) Action(Icons.Filled.Star, "Улучшить") { enhance = true }
+                    Action(Icons.Filled.Info, "Сведения") { info = true }
+                    Action(Icons.Filled.Share, "Отправить") { share(context, listOf(item)) }
+                    Action(Icons.Filled.Delete, "Удалить") { confirm = true }
                 }
             }
         }
@@ -405,6 +427,12 @@ private fun ZoomablePhoto(photo: ImageBitmap?, before: ImageBitmap?, onTap: () -
                 Image(it, null, transform, contentScale = ContentScale.Fit)
             }
         }
+        if (scale > 1.01f) Text(
+            "%.1f×".format(scale),
+            Modifier.align(Alignment.Center).offset(y = (-180).dp)
+                .background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 14.dp, vertical = 5.dp),
+            color = Color.White, style = MaterialTheme.typography.titleMedium,
+        )
     }
 }
 

@@ -45,8 +45,11 @@ class VideoRecorder(private val context: Context) {
         r.setOutputFile(descriptor.fileDescriptor)
         r.setVideoSize(option.width, option.height)
         r.setVideoFrameRate(option.fps)
-        r.setVideoEncodingBitRate((option.width.toLong() * option.height * option.fps * 15 / 100).toInt())
-        r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+        // H.264 не тянет 8K, а HEVC при том же качестве меньше весит.
+        val hevc = option.width >= 7680
+        val bits = option.width.toLong() * option.height * option.fps * (if (hevc) 10 else 15) / 100
+        r.setVideoEncodingBitRate(bits.coerceAtMost(120_000_000L).toInt())
+        r.setVideoEncoder(if (hevc) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
         if (audio) {
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             r.setAudioEncodingBitRate(192_000)

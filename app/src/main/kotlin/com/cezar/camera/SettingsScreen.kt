@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import android.hardware.camera2.CameraManager
 import com.cezar.camera.ai.*
@@ -56,6 +57,50 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                         Hint("Ограничено свободной памятью и 100 Мп. Фактический размер пишется после обработки.")
                     }
                 }
+            }
+            InkTree("Online AI", open = settings.profile == Profile.ONLINE) {
+                node {
+                    Hint(
+                        "Работает, когда выбран профиль Online AI. Снимок уходит на серверы Google. " +
+                            "Нужен ключ из aistudio.google.com с включённой оплатой: бесплатного тарифа у картиночных моделей нет, " +
+                            "одно фото 2K стоит примерно 0,05–0,1 $ (цены могут меняться)."
+                    )
+                }
+                node {
+                    var key by remember { mutableStateOf(settings.cloudKey) }
+                    OutlinedTextField(
+                        key,
+                        onValueChange = { key = it.trim(); settings.cloudKey = key },
+                        label = { Text("API-ключ Gemini") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                node { Chips(Gemini.models, settings.cloudModel) { settings.cloudModel = it } }
+                node { Chips(listOf("1K" to "1K", "2K" to "2K", "4K" to "4K"), settings.cloudSize) { settings.cloudSize = it } }
+                node {
+                    var answer by remember { mutableStateOf("") }
+                    val app = context.applicationContext
+                    Column {
+                        Button(onClick = {
+                            answer = "Проверка…"
+                            val key = settings.cloudKey
+                            val model = settings.cloudModel
+                            thread {
+                                val text = Gemini.check(key, model)
+                                android.os.Handler(app.mainLooper).post { answer = text }
+                            }
+                        }) { Text("Проверить ключ") }
+                        if (answer.isNotEmpty()) Hint(answer)
+                    }
+                }
+            }
+            InkTree("Обработка как у…") {
+                Brand.entries.forEach { b ->
+                    node { Choice(b.title, b.note, settings.brand == b) { settings.choose(b) } }
+                }
+                node { Hint("Наборы света, цвета и чёткости в духе этих телефонов. Алгоритмы самих производителей закрыты и сюда не входят.") }
             }
             if (settings.profile == Profile.CUSTOM) InkTree("Custom AI") {
                 val c = settings.custom
@@ -200,6 +245,17 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                             settings.teleLens,
                         ) { settings.teleLens = it }
                     }
+                }
+                node { Toggle("Лучший из 3 кадров (резче)", settings.bestShot) { settings.bestShot = it } }
+                node {
+                    val sizes = remember {
+                        Lens.list(context.getSystemService(CameraManager::class.java), false)
+                            .firstOrNull { !it.isFront }?.videoOptions?.joinToString { it.title }.orEmpty()
+                    }
+                    Hint(
+                        "Видео, которое камера отдаёт приложениям: $sizes. " +
+                            if ("8K" in sizes) "" else "8K этот телефон сторонним приложениям не отдаёт."
+                    )
                 }
                 node { Toggle("Сетка", settings.grid) { settings.grid = it } }
                 node { Toggle("Горизонт", settings.level) { settings.level = it } }

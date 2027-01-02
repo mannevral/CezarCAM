@@ -12,6 +12,7 @@ enum class Profile(val title: String, val subtitle: String) {
     ADVANCED("Advanced AI", "Для мощных смартфонов"),
     ULTRA("Ultra AI", "Для самых мощных флагманов"),
     CUSTOM("Custom AI", "Ручная настройка"),
+    ONLINE("Online AI", "Gemini через интернет: свой ключ, платно, фото уходит в Google"),
 }
 
 /** upscale: 0 — Auto, иначе 1..4. */
@@ -38,6 +39,8 @@ fun recipeFor(profile: Profile, custom: Recipe): Recipe = when (profile) {
     Profile.ADVANCED -> Recipe(false, 0f, Model.DETAIL, 1f, 1, 6)
     Profile.ULTRA -> Recipe(false, 0f, Model.DETAIL, 1f, 2, 8)
     Profile.CUSTOM -> custom
+    // Локальные сети не нужны: обработка на сервере.
+    Profile.ONLINE -> Recipe(false, 0f, null, 0f, 1, 4)
 }
 
 fun autoUpscale(inputPixels: Long): Int = when {

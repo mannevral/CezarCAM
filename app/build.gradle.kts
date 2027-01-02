@@ -10,8 +10,8 @@ android {
         applicationId = "com.cezar.camera"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     buildTypes {
@@ -29,6 +29,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+}
+// Понятное имя файла: ставить нужно čezarcam.apk.
+android.applicationVariants.all {
+    val fileName = if (buildType.name == "release") "čezarcam.apk" else "čezarcam-debug.apk"
+    outputs.all { (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName = fileName }
 }
 dependencies {
     implementation(project(":camera"))

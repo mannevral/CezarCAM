@@ -64,6 +64,7 @@ class Processor(private val context: Context, private val settings: AppSettings)
         val id = generation.get()
         queued++
         busy = true
+        main.removeCallbacks(unloadLater)
         ProcessingService.start(context)
         executor.execute {
             try {
@@ -72,14 +73,20 @@ class Processor(private val context: Context, private val settings: AppSettings)
             } catch (e: Cancelled) {
                 report("Обработка отменена, оригинал сохранён")
             } catch (e: OutOfMemoryError) {
+                unload()
                 report("Не хватило памяти: уменьшите увеличение. Оригинал сохранён")
             } catch (e: Exception) {
+                // После сбоя сессию ускорителя создаём заново.
+                unload()
                 report("Ошибка обработки: ${e.message}. Оригинал сохранён")
             } finally {
                 main.post {
                     queued--
                     busy = queued > 0
-                    if (!busy) ProcessingService.stop(context)
+                    if (!busy) {
+                        ProcessingService.stop(context)
+                        main.postDelayed(unloadLater, 120_000)
+                    }
                 }
             }
         }
@@ -119,6 +126,8 @@ class Processor(private val context: Context, private val settings: AppSettings)
         report("Подготовка кадров…")
         var image = if (jpegs.size > 1) merge(id, jpegs, ratios, mode, notes) else decode(jpegs[0])
         image = crop(image, settings.aspect)
+
+        if (profile == Profile.ONLINE && settings.aiEnabled) return online(id, name, jpegs[0], image, notes, started)
 
         if (recipe.denoiser) {
             image = infer(id, image, Model.SCUNET, image.width, image.height, recipe.denoiseStrength, notes)
@@ -176,6 +185,33 @@ class Processor(private val context: Context, private val settings: AppSettings)
         output.recycle()
         val seconds = (System.currentTimeMillis() - started) / 1000
         report("Готово за $seconds с · $size" + notes.joinToString("") { " · $it" })
+    }
+
+    /** Обработка на сервере Google. Только при выбранном Online AI: снимок уходит из телефона. */
+    private fun online(id: Int, name: String, source: ByteArray, image: Bitmap, notes: MutableList<String>, started: Long) {
+        checkpoint(id)
+        val turn = rotationOf(source)
+        // Сервер не читает EXIF, поэтому отправляем уже повёрнутый кадр.
+        val upright = if (turn == 0) image else Bitmap.createBitmap(
+            image, 0, 0, image.width, image.height, android.graphics.Matrix().apply { postRotate(turn.toFloat()) }, true,
+        )
+        report("Online AI: отправка и ожидание ответа…")
+        var result = Gemini.enhance(upright, settings.cloudKey, settings.cloudModel, settings.cloudSize, settings.brand.prompt)
+        checkpoint(id)
+        notes += "Online AI (${settings.cloudModel})"
+        val filter = settings.filter
+        if (filter != Filter.NONE) {
+            result = result.copy(Bitmap.Config.ARGB_8888, true)
+            filtered(id, result, filter)
+            notes += filter.title
+        }
+        val output = result
+        val uri = PhotoStore(context).save("${name}_AI_${System.currentTimeMillis() % 100000}.jpg", "image/jpeg") {
+            check(output.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG не записан" }
+        }
+        val seconds = (System.currentTimeMillis() - started) / 1000
+        copyExif(source, uri, notes, "${output.width}×${output.height} · $seconds с · ${notes.joinToString(" · ")}", upright = true)
+        report("Готово за $seconds с · ${output.width}×${output.height} · " + notes.joinToString(" · "))
     }
 
     private fun decode(jpeg: ByteArray): Bitmap {
@@ -287,7 +323,8 @@ class Processor(private val context: Context, private val settings: AppSettings)
             return source
         }
         report("Загрузка ${model.title}…")
-        val result = OnnxModel(context, model, settings.accelerator, settings.threads).use { network ->
+        val network = network(model)
+        val result = run {
             val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val input = object : PixelSource {
                 override val width = source.width
@@ -296,12 +333,12 @@ class Processor(private val context: Context, private val settings: AppSettings)
                     source.getPixels(out, 0, w, x, y, w, h)
             }
             var from = 0L
-            Tiler.run(
+            val skipped = Tiler.run(
                 input, width, height,
                 { x, y, w, h, px -> result.setPixels(px, 0, w, x, y, w, h) },
                 network, strength,
                 // Тяжёлую модель не тратим на ровные участки.
-                skipFlat = if (model == Model.DETAIL) 2.5f else 0f,
+                skipFlat = model == Model.DETAIL,
             ) { done, total ->
                 checkpoint(id)
                 if (done == 1) from = System.currentTimeMillis()
@@ -309,12 +346,29 @@ class Processor(private val context: Context, private val settings: AppSettings)
                     " · ещё ~${((System.currentTimeMillis() - from) * (total - done) / (done - 1) / 1000)} с"
                 report("${model.title}: ${done + 1}/$total$left")
             }
-            notes += "${model.title} (${network.backend})"
+            notes += "${model.title} (${network.backend})" + if (skipped > 0) ", ровных участков пропущено: $skipped" else ""
             result
         }
         source.recycle()
         return result
     }
+
+    /** Загрузка тяжёлой модели на ускоритель занимает десятки секунд, поэтому последняя остаётся в памяти. */
+    private var loaded: Pair<String, OnnxModel>? = null
+
+    private fun network(model: Model): OnnxModel {
+        val key = "${model.name} ${settings.accelerator.name} ${settings.threads}"
+        loaded?.let { if (it.first == key) return it.second }
+        unload()
+        return OnnxModel(context, model, settings.accelerator, settings.threads).also { loaded = key to it }
+    }
+
+    private fun unload() {
+        runCatching { loaded?.second?.close() }
+        loaded = null
+    }
+
+    private val unloadLater = Runnable { executor.execute { unload() } }
 
     private fun sharpen(id: Int, image: Bitmap, amount: Float) {
         val w = image.width
@@ -349,7 +403,7 @@ class Processor(private val context: Context, private val settings: AppSettings)
             val rows = minOf(128, h - y)
             val strip = IntArray(w * rows)
             image.getPixels(strip, 0, w, 0, y, w, rows)
-            filter.apply(strip, w, y, h)
+            Parallel.strip(strip, w, y) { part, at -> filter.apply(part, w, at, h) }
             image.setPixels(strip, 0, w, 0, y, w, rows)
             y += rows
         }
@@ -368,7 +422,7 @@ class Processor(private val context: Context, private val settings: AppSettings)
             val rows = minOf(128, h - top)
             val strip = IntArray(w * rows)
             image.getPixels(strip, 0, w, 0, top, w, rows)
-            Tone.apply(strip, w, top, h, base, look)
+            Parallel.strip(strip, w, top) { part, at -> Tone.apply(part, w, at, h, base, look) }
             image.setPixels(strip, 0, w, 0, top, w, rows)
             top += rows
         }
@@ -478,18 +532,19 @@ class Processor(private val context: Context, private val settings: AppSettings)
             val rows = minOf(128, h - y)
             val strip = IntArray(w * rows)
             image.getPixels(strip, 0, w, 0, y, w, rows)
-            Regional.apply(strip, w, y, h, regions)
+            Parallel.strip(strip, w, y) { part, at -> Regional.apply(part, w, at, h, regions) }
             image.setPixels(strip, 0, w, 0, y, w, rows)
             y += rows
         }
     }
 
-    private fun copyExif(source: ByteArray, target: Uri, notes: MutableList<String>, summary: String) {
+    private fun copyExif(source: ByteArray, target: Uri, notes: MutableList<String>, summary: String, upright: Boolean = false) {
         try {
             val from = ExifInterface(ByteArrayInputStream(source))
             context.contentResolver.openFileDescriptor(target, "rw")!!.use { fd ->
                 val to = ExifInterface(fd.fileDescriptor)
                 EXIF_TAGS.forEach { tag -> from.getAttribute(tag)?.let { to.setAttribute(tag, it) } }
+                if (upright) to.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
                 to.setAttribute(ExifInterface.TAG_SOFTWARE, "cezarcam")
                 // Что именно сделано со снимком; галерея показывает это в сведениях.
                 to.setAttribute(ExifInterface.TAG_USER_COMMENT, summary)
