@@ -194,8 +194,8 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
         val h = constraints.maxHeight.toFloat()
         val cardLeft = w * 0.13f
         val cardRight = w * 0.87f
-        val cardTop = h * 0.37f
-        val cardBottom = h * 0.65f
+        val cardTop = when (step) { 4 -> h * 0.10f; 6 -> h * 0.31f; 7 -> h * 0.12f; else -> h * 0.37f }
+        val cardBottom = when (step) { 4 -> h * 0.34f; 6 -> h * 0.56f; 7 -> h * 0.38f; else -> h * 0.65f }
         Canvas(Modifier.fillMaxSize()) {
             val oil = Color(0xFF030303)
             val dim = Color(0xB8000000)
@@ -242,7 +242,8 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
             targets.forEachIndexed { index, target ->
                 // The liquid arrow always starts at the nearest edge of the instruction card.
                 val startX = if (target.x >= (cardLeft + cardRight) / 2f) cardRight else cardLeft
-                val startY = (cardTop + cardBottom) / 2f + (index - (targets.size - 1) / 2f) * 22f
+                val startY = if (targets.size == 1) (cardTop + cardBottom) / 2f else
+                    cardTop + 28f + index * ((cardBottom - cardTop - 56f) / (targets.size - 1))
                 val start = Offset(startX, startY)
                 val dx = target.x - start.x
                 val dy = target.y - start.y
