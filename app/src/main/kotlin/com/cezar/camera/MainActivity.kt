@@ -17,6 +17,7 @@ import android.hardware.SensorManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import com.cezar.camera.ai.recipeFor
@@ -124,14 +125,101 @@ private fun App(degrees: () -> Int) {
     val context = LocalContext.current.applicationContext
     val settings = (context as CezarApp).settings
     val processor = (context as CezarApp).processor
+    val prefs = remember { context.getSharedPreferences("cezarcam_first_run", android.content.Context.MODE_PRIVATE) }
     var screen by remember { mutableStateOf("camera") }
-    when (screen) {
-        "settings" -> {
-            BackHandler { screen = "camera" }
-            SettingsScreen(settings) { screen = "camera" }
+    var tourStep by remember { mutableIntStateOf(prefs.getInt("tour_step", 0)) }
+    fun setTour(step: Int) {
+        tourStep = step
+        prefs.edit().putInt("tour_step", step).apply()
+    }
+    Box(Modifier.fillMaxSize()) {
+        when (screen) {
+            "settings" -> {
+                BackHandler { screen = "camera"; if (tourStep == 1) setTour(2) }
+                SettingsScreen(settings) { screen = "camera"; if (tourStep == 1) setTour(2) }
+            }
+            "gallery" -> GalleryScreen(processor) {
+                screen = "camera"
+                if (tourStep == 3) setTour(4)
+            }
+            else -> CameraScreen(degrees, settings, processor) { destination ->
+                if (destination == "settings" && tourStep == 0) setTour(1)
+                if (destination == "gallery" && tourStep == 2) setTour(3)
+                screen = destination
+            }
         }
-        "gallery" -> GalleryScreen(processor) { screen = "camera" }
-        else -> CameraScreen(degrees, settings, processor) { screen = it }
+        if (screen == "camera" && tourStep in 0..2 || screen == "gallery" && tourStep == 3 || screen == "camera" && tourStep in 4..5) {
+            InkTourOverlay(tourStep, onNext = { setTour(if (tourStep == 4) 5 else 6) })
+        }
+    }
+}
+
+/** First-run guide in the camera's existing oil-stained, vintage workshop visual language. */
+@Composable
+private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
+    val title: String
+    val body: String
+    val action: String?
+    when (step) {
+        0 -> {
+            title = "Добро пожаловать в ČEZARCam"
+            body = "Рады видеть вас в нашей фотолаборатории. Прежде чем отправиться снимать, давайте подготовим камеру под ваш вкус. Начнём с настроек — там выбираются характер снимка и способ его обработки. Нажмите на каплю-меню внизу экрана."
+            action = null
+        }
+        2 -> {
+            title = "Ваша фотолаборатория"
+            body = "Здесь живут все ваши кадры — оригиналы, снимки после AI-обработки и видео. Откройте галерею, чтобы посмотреть результат, развернуть фотографию, поделиться ею или разобрать серию снимков."
+            action = null
+        }
+        3 -> {
+            title = "Галерея ČEZARCam"
+            body = "Переключайтесь между коллекциями сверху, открывайте снимок для просмотра и используйте действия для отправки или удаления. Ваши фотографии и видео сохраняются в папке DCIM/CEZAR."
+            action = "Понятно"
+        }
+        4 -> {
+            title = "Камера под рукой"
+            body = "Несколько подсказок перед первым кадром: переключайте фронтальную и основную камеры кнопкой ⟲, управляйте светом и вспышкой сверху, выбирайте режим съёмки под затею, а зум меняйте жестом по шкале увеличения или щипком прямо на видоискателе. Коснитесь объекта для фокусировки, затем проведите вверх или вниз по предпросмотру, чтобы настроить экспозицию."
+            action = "Дальше"
+        }
+        else -> {
+            title = "Пусть каждый кадр будет историей"
+            body = "Экскурсия окончена. Экспериментируйте со стилями, находите свой свет и не бойтесь пробовать новое. Желаем приятной съёмки, удачных ракурсов и кадров, к которым захочется возвращаться. ČEZARCam — ваша маленькая фотолаборатория."
+            action = "Начать съёмку"
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        // Hand-drawn brass/ink arrow: deliberately decorative and non-interactive.
+        if (step == 0 || step == 2) {
+            Canvas(Modifier.fillMaxSize()) {
+                val x = size.width * 0.88f
+                val y1 = size.height * 0.30f
+                val y2 = size.height * 0.82f
+                drawLine(Color(0xFFD0A45B), Offset(x - 34f, y1), Offset(x, y2), 5f)
+                drawLine(Color(0xFFD0A45B), Offset(x, y2), Offset(x - 25f, y2 - 19f), 5f)
+                drawLine(Color(0xFFD0A45B), Offset(x, y2), Offset(x + 21f, y2 - 23f), 5f)
+                drawCircle(Color(0xFF171411), 8f, Offset(x - 34f, y1))
+            }
+        }
+        Surface(
+            modifier = Modifier.align(if (step == 0 || step == 2) Alignment.TopCenter else Alignment.Center)
+                .padding(horizontal = 18.dp, vertical = 24.dp),
+            color = Color(0xFF211D18),
+            contentColor = Color(0xFFE9D8B5),
+            shape = RoundedCornerShape(18.dp),
+            shadowElevation = 18.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF9A7544)),
+        ) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("ČEZAR CAM  •  FIELD GUIDE", color = Color(0xFFC49A5A), style = MaterialTheme.typography.labelSmall)
+                Text(title, style = MaterialTheme.typography.titleLarge, color = Color(0xFFF0DFC0))
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD0C1A5))
+                if (action != null) {
+                    Button(onClick = onNext, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8A6538), contentColor = Color(0xFFFFE9C4))) {
+                        Text(action)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -323,6 +411,18 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                 Modifier.aspectRatio(frame.height.toFloat() / frame.width)
                     .clipToBounds()
                     .pointerInput(Unit) { detectTransformGestures { _, _, factor, _ -> if (factor != 1f) pinch(factor) } }
+                    .pointerInput(lens.openId, lens.physicalId, manual.ev, lens.evRange, manual.manualExposure) {
+                        detectVerticalDragGestures { change, amount ->
+                            val range = lens.evRange
+                            if (focus != null && range != null && !manual.manualExposure) {
+                                change.consume()
+                                tapEv = true
+                                controller.holdFocus()
+                                val delta = (-amount / size.height * (range.upper - range.lower)).roundToInt()
+                                manual = manual.copy(ev = (manual.ev + delta).coerceIn(range.lower, range.upper))
+                            }
+                        }
+                    }
                     .pointerInput(Unit) { detectTapGestures { tap(it, size.width, size.height) } }
             ) {
                 key(lens.openId, lens.physicalId, frame) { Viewfinder(lens, frame, digital, settings.filter, controller) }
@@ -422,7 +522,21 @@ private fun CameraScreen(degrees: () -> Int, settings: AppSettings, processor: P
                                     ) { zoom(step) }
                                 }
                         }
-                    } else Chip("%.1f×".format(total) + if (useTele) " · теле" else "", false) { zoomOpen = true }
+                    } else Box(
+                        Modifier.clip(CircleShape)
+                            .background(shade)
+                            .pointerInput(zoomMin, zoomMax, total) {
+                                detectHorizontalDragGestures { change, amount ->
+                                    change.consume()
+                                    val span = kotlin.math.ln(zoomMax / zoomMin)
+                                    zoom(total * kotlin.math.exp(amount / size.width * span * 2.2f))
+                                }
+                            }
+                            .clickable { zoomOpen = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("%.1f×".format(total) + if (useTele) " · теле" else "", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
