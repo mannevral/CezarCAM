@@ -172,10 +172,10 @@ private fun App(degrees: () -> Int) {
 private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
     val title: String
     val body: String
-    val action: String
+    val action: String?
     when (step) {
-        0 -> { title = "Добро пожаловать в ČEZARCam"; body = "Это ваша камера. Начнём с настроек: здесь можно изменить обработку, цвет и поведение съёмки. Нажмите на каплю-меню внизу экрана."; action = "Понятно" }
-        2 -> { title = "Меню камеры"; body = "Через каплю можно открыть настройки или перейти к снимкам. Сейчас заглянем в галерею — нажмите на каплю и выберите «Галерея»."; action = "Дальше" }
+        0 -> { title = "Добро пожаловать в ČEZARCam"; body = "Это ваша камера. Начнём с настроек: здесь можно изменить обработку, цвет и поведение съёмки. Нажмите на каплю-меню внизу экрана."; action = null }
+        2 -> { title = "Меню камеры"; body = "Через каплю можно открыть настройки или перейти к снимкам. Сейчас заглянем в галерею — нажмите на каплю и выберите «Галерея»."; action = null }
         3 -> { title = "Разделы галереи"; body = "Вверху находятся вкладки: «Все», «AI», «Оригиналы» и «Видео». Они помогают быстро отфильтровать нужные кадры."; action = "Дальше" }
         4 -> { title = "Ваши снимки"; body = "Здесь отображаются фотографии и видео. Нажмите на кадр, чтобы открыть его. Долгое нажатие включает выбор нескольких файлов."; action = "Дальше" }
         5 -> { title = "Просмотр и действия"; body = "В открытом снимке можно листать кадры, увеличивать изображение, сравнивать AI-версию с оригиналом, смотреть сведения, делиться или удалять."; action = "К камере" }
@@ -203,7 +203,7 @@ private fun InkTourOverlay(step: Int, onNext: () -> Unit) {
                 Text("ČEZAR CAM  /  QUICK GUIDE", color = Color(0xFF999999), style = MaterialTheme.typography.labelSmall)
                 Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD0D0D0))
-                Button(onClick = onNext, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252525), contentColor = Color.White)) { Text(action) }
+                if (action != null) Button(onClick = onNext, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252525), contentColor = Color.White)) { Text(action) }
             }
         }
     }
